@@ -41,11 +41,17 @@ def transcribe(audio: Path, out: Path, model: str = MODEL) -> dict:
         return json.loads(out.read_text(encoding="utf-8"))
     import requests
 
-    with open(audio, "rb") as f:
-        r = requests.post(URL, headers={"xi-api-key": api_key()}, timeout=300,
-                          data={"model_id": model, "timestamps_granularity": "word", "tag_audio_events": "true",
-                                "diarize": "true"},
-                          files={"file": (audio.name, f)})
+    import time
+
+    for attempt in range(6):  # rate limits and server errors are waited out: 5, 10, 20, 40, 80 s
+        with open(audio, "rb") as f:
+            r = requests.post(URL, headers={"xi-api-key": api_key()}, timeout=300,
+                              data={"model_id": model, "timestamps_granularity": "word", "tag_audio_events": "true",
+                                    "diarize": "true"},
+                              files={"file": (audio.name, f)})
+        if r.status_code not in (429, 500, 502, 503, 504):
+            break
+        time.sleep(5 * 2 ** attempt)
     if r.status_code != 200:
         raise RuntimeError(f"Scribe HTTP {r.status_code}")  # the body may echo request details: not shown
     data = r.json()

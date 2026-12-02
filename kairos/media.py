@@ -10,6 +10,53 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 
+def fetch_stream(video_id: str, folder: Path) -> tuple[Path, Path]:
+    """The whole stream once, small: video at most 240p (a sheet's frames are 384 px wide) and low-bitrate sound
+    (enough for speech recognition). Sections are then cut locally, which is exact and takes seconds, where asking
+    YouTube for each section is slow. yt-dlp writes ``.part`` files and renames them when done."""
+    folder.mkdir(parents=True, exist_ok=True)
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    picks = ((folder / f"{video_id}.v.mp4", "bv*[height<=240][ext=mp4]/bv*[height<=240]/wv*"),
+             (folder / f"{video_id}.a.m4a", "ba[ext=m4a][abr<=72]/ba[ext=m4a]/ba"))
+    for out, fmt in picks:
+        if not (out.exists() and out.stat().st_size > 0):
+            subprocess.run(["yt-dlp", "--no-warnings", "--quiet", "-f", fmt, "-o", str(out), url], check=True,
+                           capture_output=True)
+    return picks[0][0], picks[1][0]
+
+
+def cut_section(video: Path, sound_file: Path, start: float, end: float, out: Path) -> Path:
+    """[start, end] of a fetched stream as one MP4, cut exactly. Written under a temporary name and renamed, so a
+    killed cut never leaves a file that looks finished."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.stem + ".tmp.mp4")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-i", str(video), "-ss", f"{start:.2f}",
+                    "-i", str(sound_file), "-t", f"{end - start:.2f}", "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-c:a", "aac", "-b:a", "96k", str(tmp)],
+                   check=True, capture_output=True)
+    tmp.replace(out)
+    return out
+
+
+def section_ok(path: Path, expected: float) -> bool:
+    """A finished section: it has video and sound and lasts at least 90% of what was asked."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    done = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration", "-of", "json",
+                           str(path)], capture_output=True, text=True)
+    if done.returncode != 0:
+        return False
+    import json
+
+    info = json.loads(done.stdout or "{}")
+    kinds = {s.get("codec_type") for s in info.get("streams", [])}
+    try:
+        length = float(info.get("format", {}).get("duration", 0))
+    except (TypeError, ValueError):
+        length = 0.0
+    return {"video", "audio"} <= kinds and length >= 0.9 * expected
+
+
 def download_section(video_id: str, start: float, end: float, out: Path, height: int = 360) -> Path:
     """The stream's [start, end] at most ``height`` px tall, cut at those exact times (re-encoded at the cuts)."""
     if out.exists() and out.stat().st_size > 0:

@@ -16,18 +16,19 @@ import csv
 import json
 import subprocess
 import sys
+import threading
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from kairos import media  # noqa: E402
+from kairos import fetch, media  # noqa: E402
 from kairos.captions import read_json3, stretch_text  # noqa: E402
 from kairos.chat import read_chat  # noqa: E402
 from kairos.moments import candidates, items  # noqa: E402
 
-SECTION_WORKERS = 6
+SECTION_WORKERS = 8
 
 
 def fetch_chat(data: Path, video: str) -> tuple[Path | None, Path | None, dict]:
@@ -81,9 +82,48 @@ def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = F
         path = data / "masks" / f"{stem}.json"
         return json.loads(path.read_text(encoding="utf-8")).get("frames") if path.exists() else None
 
+    fetched: list = []
+    fetch_lock = threading.Lock()
+
+    def stream_files() -> tuple[Path, Path]:
+        """The whole stream (small), fetched once: the fallback when byte ranges can't give a section."""
+        with fetch_lock:
+            if not fetched:
+                fetched.append(media.fetch_stream(video, data / "raw" / video))
+        return fetched[0]
+
+    linked: list = []
+
+    def stream_tracks():
+        """The broadcast's picture and sound links with their indexes (kairos/fetch.py), asked once."""
+        with fetch_lock:
+            if not linked:
+                try:
+                    linked.append(fetch.tracks(video))
+                except fetch.Unavailable:
+                    linked.append(None)
+        return linked[0]
+
+    def cut(c: dict, mp4: Path) -> None:
+        tr = stream_tracks()
+        if tr is not None:
+            try:
+                fetch.picture(tr[0], tr[1], c["start"], c["end"], mp4)
+                return
+            except fetch.Unavailable:
+                pass
+        v, a = stream_files()
+        media.cut_section(v, a, c["start"], c["end"], mp4)
+
     def prepare(c: dict) -> dict:
         stem = f"{video}-{int(c['start'])}"
-        mp4 = media.download_section(video, c["start"], c["end"], data / "media" / f"{stem}.mp4")
+        mp4 = data / "media" / f"{stem}.mp4"
+        if not media.section_ok(mp4, c["end"] - c["start"]):
+            # missing, or cut short by a killed run: it is cut again, and whatever was made from it goes too
+            for stale in (mp4, data / "media" / f"{stem}.flac", data / "sheets" / f"{stem}.jpg",
+                          data / "masks" / f"{stem}.json", data / "scribe" / f"{stem}.json"):
+                stale.unlink(missing_ok=True)
+            cut(c, mp4)
         extra = {"sheet": None, "asr_text": stretch_text(lines, c["start"], c["end"])}
         mask = mask_of(stem)
         if mask is not None:

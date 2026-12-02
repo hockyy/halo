@@ -89,8 +89,7 @@ def items(video: str, moments: list[Moment], seed: int = 0, per_stream: int = PE
         if len(decoys) < 3:
             continue
         chosen = rng.sample(decoys, 3)
-        slot = len(out) % 4  # balanced letters within a stream; streams start at different slots below
-        slot = (slot + rng.randrange(4)) % 4 if not out else slot
+        slot = rng.randrange(4)  # a fair letter per item; kairos/export.py balances the eval split exactly
         four = chosen[:]
         four.insert(slot, w)
         out.append({"id": f"{video}-{len(out)}", "video": video, "answer": LETTERS[slot],

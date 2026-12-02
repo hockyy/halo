@@ -75,6 +75,24 @@ def augment(data: Path, train: list[dict], combos: int, seed: int) -> list[dict]
     return out
 
 
+def balance(items: list[dict], seed: int) -> None:
+    """Move each item's winner so the answers spread evenly over A-D (a model that favours a letter gains nothing);
+    the decoys keep their order."""
+    import random
+
+    from kairos.moments import LETTERS
+
+    rng = random.Random(f"kairos-eval-letters:{seed}")
+    slots = [k % 4 for k in range(len(items))]
+    rng.shuffle(slots)
+    for it, slot in zip(items, slots):
+        cs = it["candidates"]
+        w = LETTERS.index(it["answer"])
+        rest = cs[:w] + cs[w + 1:]
+        rest.insert(slot, cs[w])
+        it["candidates"], it["answer"] = rest, LETTERS[slot]
+
+
 def side(channel_id: str, seed: int, eval_frac: float) -> str:
     h = int(hashlib.sha256(f"{seed}:{channel_id}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
     return "eval" if h < eval_frac else "train"
@@ -84,7 +102,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--eval-frac", type=float, default=0.3)
+    ap.add_argument("--eval-frac", type=float, default=0.4)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--image-root", default="data/kairos/train",
                     help="where the training run finds the train split, relative to the directory it starts in")
@@ -102,6 +120,7 @@ def main() -> None:
         splits[side(it.get("channel_id") or it["video"], a.seed, a.eval_frac)].append(it)
     if a.combos:  # more training sets from each training stream's own moments (the eval keeps its seeded items)
         splits["train"] = augment(data, splits["train"], a.combos, a.seed)
+    balance(splits["eval"], a.seed)  # every letter the answer to exactly a quarter of the eval (±1)
     videos = {}
     for name, rows in splits.items():
         folder = out / name
