@@ -1,0 +1,140 @@
+"""Split built items into train and eval by channel, and write them in the shapes Halo and the eval read.
+
+    python -I kairos/export.py --data DIR --out OUT [--eval-frac 0.3] [--seed 0]
+
+A channel's streams all land on one side, so the eval never shows a streamer the model trained on. Writes:
+
+- ``OUT/{train,eval}/items.jsonl``: the items (counts of chat only, never its text), each moment with its texts and the
+  path of its contact sheet, relative to the split's folder; the sheets are copied to ``OUT/{split}/sheets/``.
+- ``OUT/train/sft.jsonl``: Halo SFT-VLM rows, ``{"prompt": [user turn with text and image parts, assistant: letter]}``.
+- ``OUT/attribution.csv``: every video used, with its channel and licence, as CC BY requires.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from kairos.prompt import messages  # noqa: E402
+
+KEEP = ("id", "video", "channel", "channel_id", "language", "license", "title", "answer")
+
+
+def complete(item: dict) -> bool:
+    return all(c.get("sheet") and "nuance_text" in c for c in item["candidates"])
+
+
+def augment(data: Path, train: list[dict], combos: int, seed: int) -> list[dict]:
+    """Training sets drawn from each training stream's prepared moments (``DIR/moments/{video}.jsonl``): every moment
+    that laughed at least MIN_LAUGHS times wins up to ``combos`` sets, each with three different decoys it out-laughed
+    RATIO times, at a random letter. Streams without a moments file keep their seeded items."""
+    import random
+
+    from kairos.moments import LETTERS, MIN_LAUGHS, RATIO
+
+    by_video: dict[str, list[dict]] = {}
+    for it in train:
+        by_video.setdefault(it["video"], []).append(it)
+    out: list[dict] = []
+    for video, seeded in by_video.items():
+        path = data / "moments" / f"{video}.jsonl"
+        if not path.exists():
+            out += seeded
+            continue
+        rng = random.Random(f"{seed}:{video}:train")
+        moments = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        moments = [m for m in moments if m.get("sheet") and "nuance_text" in m]
+        head = {k: seeded[0].get(k) for k in ("video", "channel", "channel_id", "language", "license", "title")}
+        n = 0
+        for w in moments:
+            if w["laughs"] < MIN_LAUGHS:
+                continue
+            decoys = [m for m in moments if m is not w and m["laughs"] * RATIO <= w["laughs"]]
+            if len(decoys) < 3:
+                continue
+            seen = set()
+            for _ in range(combos * 4):
+                if len(seen) >= combos:
+                    break
+                trio = tuple(sorted(rng.sample(range(len(decoys)), 3)))
+                if trio in seen:
+                    continue
+                seen.add(trio)
+                four = [decoys[i] for i in trio]
+                slot = rng.randrange(4)
+                four.insert(slot, w)
+                out.append(head | {"id": f"{video}-t{n}", "answer": LETTERS[slot], "candidates": four})
+                n += 1
+    return out
+
+
+def side(channel_id: str, seed: int, eval_frac: float) -> str:
+    h = int(hashlib.sha256(f"{seed}:{channel_id}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+    return "eval" if h < eval_frac else "train"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--eval-frac", type=float, default=0.3)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--image-root", default="data/kairos/train",
+                    help="where the training run finds the train split, relative to the directory it starts in")
+    ap.add_argument("--combos", type=int, default=8,
+                    help="training sets drawn per winning moment from a stream's moments (0: the seeded items only)")
+    a = ap.parse_args()
+    data, out = Path(a.data), Path(a.out)
+    items = [json.loads(line) for f in sorted((data / "items").glob("*.jsonl"))
+             for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
+    ready = [it for it in items if complete(it)]
+    print(f"{len(ready)}/{len(items)} items have every sheet and Scribe text", file=sys.stderr)
+
+    splits: dict[str, list[dict]] = {"train": [], "eval": []}
+    for it in ready:
+        splits[side(it.get("channel_id") or it["video"], a.seed, a.eval_frac)].append(it)
+    if a.combos:  # more training sets from each training stream's own moments (the eval keeps its seeded items)
+        splits["train"] = augment(data, splits["train"], a.combos, a.seed)
+    videos = {}
+    for name, rows in splits.items():
+        folder = out / name
+        (folder / "sheets").mkdir(parents=True, exist_ok=True)
+        with open(folder / "items.jsonl", "w", encoding="utf-8") as f:
+            for it in rows:
+                rec = {k: it.get(k) for k in KEEP}
+                rec["candidates"] = []
+                for c in it["candidates"]:
+                    shutil.copy2(data / c["sheet"], folder / c["sheet"])
+                    rec["candidates"].append({k: c.get(k) for k in ("start", "end", "window", "laughs", "messages",
+                                                                     "asr_text", "nuance_text", "sheet")})
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                videos[it["video"]] = (it.get("channel"), it.get("license"), it.get("title"), name)
+        channels = {it.get("channel_id") for it in rows}
+        print(f"{name}: {len(rows)} items, {len({it['video'] for it in rows})} streams, {len(channels)} channels",
+              file=sys.stderr)
+
+    with open(out / "train" / "sft.jsonl", "w", encoding="utf-8") as f:
+        for it in splits["train"]:
+            turn = messages(it, None, "nuance_text", sheets=False)  # text parts first, images put back in below
+            parts = []
+            for p in messages(it, Path(a.image_root), "nuance_text", sheets=True)[0]["content"]:
+                parts.append(p if p["type"] == "text" else {"type": "image", "image": p["image"].replace("\\", "/")})
+            turn[0]["content"] = parts
+            f.write(json.dumps({"prompt": turn + [{"role": "assistant", "content": it["answer"]}]},
+                               ensure_ascii=False) + "\n")
+    with open(out / "attribution.csv", "w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["video", "url", "channel", "license", "title", "split"])
+        for v, (ch, lic, title, name) in sorted(videos.items()):
+            w.writerow([v, f"https://www.youtube.com/watch?v={v}", ch, lic, title, name])
+
+
+if __name__ == "__main__":
+    main()
