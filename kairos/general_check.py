@@ -81,9 +81,9 @@ def main() -> None:
         model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
         if model.config.model_type == "inkling2_loop":
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            from kairos.inkling import direct_tokenizer
+            from kairos.eval import inkling_direct_tokenizer  # noqa: PLC0415
 
-            proc = tok = direct_tokenizer(a.model)
+            proc = tok = inkling_direct_tokenizer(a.model)
             text_model = True
         else:
             proc = AutoProcessor.from_pretrained(a.model)

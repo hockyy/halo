@@ -22,11 +22,12 @@ for letter, transcript in zip("ABCD", QUADS, strict=True):
 PARTS.append("\nAnswer with the letter only.")
 
 
-@pytest.mark.parametrize(("family", "causal", "string_input"), [
+@pytest.mark.parametrize("no_sheets", [True, False])
+@pytest.mark.parametrize(("family", "causal", "text_when_no_sheets"), [
     ("qwen3", True, True), ("qwen3_5", False, False), ("gemma4", False, True),
     ("mistral3", False, True), ("inkling2_loop", False, True),
 ])
-def test_text_eval_prompt(monkeypatch, tmp_path, family, causal, string_input):
+def test_eval_prompt(monkeypatch, tmp_path, family, causal, text_when_no_sheets, no_sheets):
     class Batch(dict):
         def to(self, device):
             return self
@@ -59,19 +60,26 @@ def test_text_eval_prompt(monkeypatch, tmp_path, family, causal, string_input):
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(no_grad=nullcontext, bfloat16="bf16"))
     monkeypatch.setitem(sys.modules, "transformers", fake)
     items = tmp_path / "items.jsonl"
-    items.write_text(json.dumps({"id": "test", "answer": "B", "channel": "example",
-                                 "candidates": [{"nuance_text": t, "messages": i} for i, t in enumerate(QUADS)]}))
-    monkeypatch.setattr(sys, "argv", ["eval.py", "--model", family, "--items", str(items), "--no-sheets"])
+    items.write_text(json.dumps({"id": "test", "answer": "B", "channel": "example", "candidates": [
+        {"nuance_text": t, "messages": i, "sheet": f"{i}.jpg"} for i, t in enumerate(QUADS)]}))
+    argv = ["eval.py", "--model", family, "--items", str(items)]
+    monkeypatch.setattr(sys, "argv", argv + (["--no-sheets"] if no_sheets else []))
     evaluator.main()
 
+    string_input = causal or (no_sheets and text_when_no_sheets)
     expected = "".join(PARTS) if string_input else [{"type": "text", "text": t} for t in PARTS]
+    if not causal and not no_sheets:
+        frames = "frames from the moment (a contact sheet: left to right, top to bottom, each frame stamped with its time) and "
+        expected[0]["text"] = HEAD.replace("what was said and heard", frames + "what was said and heard")
+        for i in reversed(range(4)):
+            expected.insert(2 + 2 * i, {"type": "image", "image": str(tmp_path / f"{i}.jpg")})
     proc, unused = (tokenizer, multimodal) if string_input else (multimodal, tokenizer)
     proc.apply_chat_template.assert_called_once_with(
         [[{"role": "user", "content": expected}]], tokenize=True, add_generation_prompt=True, return_dict=True,
         return_tensors="pt", padding=True, enable_thinking=False,
     )
     unused.apply_chat_template.assert_not_called()
-    if family == "inkling2_loop":
+    if family == "inkling2_loop" and no_sheets:
         text = Template(proc.chat_template).render(messages=[{"content": expected}], add_generation_prompt=True)
         assert text == expected + "<|message_model|><|content_text|>"
     else:
@@ -83,12 +91,11 @@ def test_native_training_and_generation_match():
     from transformers import AutoTokenizer  # noqa: PLC0415
 
     from halo.data.collators.packing import DataCollatorForCompletionOnlyLMWithPacking  # noqa: PLC0415
-    from kairos.inkling import direct_tokenizer  # noqa: PLC0415
 
     path = os.environ["KAIROS_INKLING_SNAPSHOT"]
     native = AutoTokenizer.from_pretrained(path)
     native.padding_side = "right"
-    direct = direct_tokenizer(path)
+    direct = evaluator.inkling_direct_tokenizer(path)
     user = [{"role": "user", "content": "Which moment?"}]
     prompt = direct.apply_chat_template(user, tokenize=False, add_generation_prompt=True)
     assert "Thinking effort level: 0<|end_message|>" in prompt
@@ -106,7 +113,7 @@ def test_native_training_and_generation_match():
         prefix = direct.encode(prompt, add_special_tokens=False)
         assert ids[:len(prefix)] == prefix
         docs.append(ids)
-        expected_labels.extend(native.encode("<|content_text|>" + suffix, add_special_tokens=False))
+        expected_labels.extend(native.encode("<|message_model|><|content_text|>" + suffix, add_special_tokens=False))
     all_ids = [t for doc in docs for t in doc]
     packed = collator([{"input_ids": all_ids, "attention_mask": [1] * len(all_ids),
                         "seq_lengths": [len(doc) for doc in docs]}])

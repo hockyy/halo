@@ -11,6 +11,7 @@ for that moment over shuffled groups of four, so the letter it sat under average
 - yield3, rho, top1: as scout.py reports them;
 - pick4: for each 4-way eval item, the candidate with the highest scout score. The same question as the 4-way eval,
   without position bias, because every moment's score was averaged over positions.
+  For a pairwise scout, each candidate's score is its mean win probability against the other three candidates.
   pick4_by_stream first averages the available items within each stream for equal stream weighting.
 Every metric is a mean over streams (pick4: over items) with a 95% bootstrap interval. With two or more files, the
 first is the reference, and each other file gets the paired difference (same streams, same items) and its interval.
@@ -86,6 +87,11 @@ def per_stream(run: dict, expected=None) -> dict[str, dict]:
     return out
 
 
+def opponent_means(matrix, indices):
+    """Mean win probability against the other members of this exact slate."""
+    return [math.fsum(matrix[i][j] for j in indices if j != i) / (len(indices) - 1) for i in indices]
+
+
 def pick4(run: dict, items: list[dict]) -> dict[str, float]:
     got = {}
     for it in items:
@@ -93,10 +99,18 @@ def pick4(run: dict, items: list[dict]) -> dict[str, float]:
         if not s or it["id"] in got or len(it["candidates"]) != 4:
             raise ValueError(f"Missing stream, duplicate ID or incomplete quartet for {it['id']}")
         # Older scout files and item exports can serialize the same tenth-of-a-second start differently.
-        by_start = {round(float(start), 1): value for start, value in zip(s["starts"], s["scores"], strict=True)}
+        by_start = {round(float(start), 1): i for i, start in enumerate(s["starts"])}
+        if len(s["scores"]) != len(s["starts"]):
+            raise ValueError(f"Different numbers of scores and starts in {it['video']}")
         if len(by_start) != len(s["starts"]):
             raise ValueError(f"Ambiguous quartet start times in {it['video']}")
-        sc = [by_start[round(float(c["start"]), 1)] for c in it["candidates"]]
+        indices = [by_start[round(float(c["start"]), 1)] for c in it["candidates"]]
+        if len(set(indices)) != 4:
+            raise ValueError(f"Repeated moment in quartet {it['id']}")
+        if run.get("summary", {}).get("scorer") == "pairwise":
+            sc = opponent_means(s["pairwise_win_probabilities"], indices)
+        else:
+            sc = [s["scores"][i] for i in indices]
         winners = [i for i, score in enumerate(sc) if score == max(sc)]
         got[it["id"]] = float("ABCD".index(it["answer"]) in winners) / len(winners)
     return got

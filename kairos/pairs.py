@@ -77,27 +77,34 @@ def load_moments(root, index):
     return streams
 
 
+def eligible_pairs(moments):
+    """Unique within-stream clear pairs and additional top-three rivals, winner first."""
+    third = sorted((m["laughs"] for m in moments), reverse=True)[2]
+    for a, b in combinations(moments, 2):
+        high, low = (a, b) if a["laughs"] >= b["laughs"] else (b, a)
+        high_count, low_count = high["laughs"], low["laughs"]
+        if high_count - low_count >= 5:
+            if high_count >= 2 * low_count:
+                yield high, low, "clear"
+            elif high_count >= third and 4 * high_count >= 5 * low_count:
+                yield high, low, "rival"
+
+
 def training_pairs(streams):
     groups = defaultdict(dict)
     clear = rivals = 0
     for video, moments in streams.items():
-        counts = sorted((m["laughs"] for m in moments), reverse=True)
-        third, peak = counts[2], counts[0]
+        peak = max(m["laughs"] for m in moments)
         rival_rows, clear_rows = [], []
         groups[moments[0]["channel"]][video] = (rival_rows, clear_rows)
-        for a, b in combinations(moments, 2):
-            high, low = (a, b) if a["laughs"] >= b["laughs"] else (b, a)
+        for high, low, kind in eligible_pairs(moments):
             high_count, low_count = high["laughs"], low["laughs"]
-            if high_count - low_count < 5:
-                continue
-            if high_count >= 2 * low_count:
+            if kind == "clear":
                 clear += 1
                 pool = clear_rows
-            elif high_count >= third and 4 * high_count >= 5 * low_count:
+            else:
                 rivals += 1
                 pool = rival_rows
-            else:
-                continue
             pool.append({"chosen": reward_turns(high), "rejected": reward_turns(low),
                          "chat_template_kwargs": {"enable_thinking": False}, "margin": (high_count - low_count) / peak})
     return groups, clear, rivals
