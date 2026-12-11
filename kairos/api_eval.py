@@ -2,11 +2,13 @@
 reference point for how hard the task is (it is not part of the rerun, which needs no key).
 
     python kairos/api_eval.py --model google/gemini-4-hydrogen --items OUT/eval/items.jsonl [--sheets]
-        [--field nuance_text] [--effort low] [--workers 8] [--out results.json]
+        [--field nuance_text] [--effort low] [--workers 8] [--out results.json] [--resume earlier.json]
 
 The key is read from OPENROUTER_API_KEY or halo-private/.env and never printed. Decoding is temperature 0; reasoning
 models get ``--effort`` (OpenRouter's unified reasoning setting) and answer with the letter at the end. ``--sheets``
-sends each moment's contact sheet as an image. The cost OpenRouter reports is summed into the output.
+sends each moment's contact sheet as an image. The cost OpenRouter reports is summed into the output. ``--resume``
+keeps the answered items of an earlier run (same model and settings) and asks only the rest again, e.g. with a larger
+``--max-tokens`` when a reasoning model spent its whole budget thinking and gave no letter.
 """
 
 from __future__ import annotations
@@ -93,18 +95,31 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out")
+    ap.add_argument("--resume", help="an earlier run's output: keep its answered items, ask only the rest again")
     a = ap.parse_args()
     items_path = Path(a.items)
     items = [json.loads(x) for x in items_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     items = items[: a.limit or None]
     effort = None if a.effort == "none" else a.effort
+    kept: dict[str, dict] = {}
+    prior_cost = 0.0
+    if a.resume:
+        prior = json.loads(Path(a.resume).read_text(encoding="utf-8"))
+        if prior["summary"]["model"] != a.model or prior["summary"].get("effort") != effort:
+            raise SystemExit("--resume: the earlier run used another model or effort")
+        kept = {r["id"]: r for r in prior["results"] if r["got"] is not None and "error" not in r}
+        prior_cost = sum(r["cost"] for r in prior["results"] if r["id"] not in kept)  # spent on the redone items too
+        print(f"resume: keeping {len(kept)} answered items, asking {len(items) - len(kept)} again", file=sys.stderr)
 
     def one(it: dict) -> dict:
+        if it["id"] in kept:
+            return kept[it["id"]]
         r = ask(a.model, user_content(it, items_path.parent, a.field, a.sheets), effort, a.max_tokens)
         got = parse_letter(r["text"][-200:]) if r["text"] else None
         return {"id": it["id"], "language": it.get("language") or "?", "answer": it["answer"], "got": got,
                 "busiest_decoy": busiest_decoy(it), "text": r["text"][-300:], "cost": r["cost"],
-                "tokens": r["tokens"], **({"error": r["error"]} if "error" in r else {})}
+                "tokens": r["tokens"], **({"error": r["error"]} if "error" in r else {}),
+                **({"max_tokens": a.max_tokens} if a.resume else {})}
 
     with ThreadPoolExecutor(a.workers) as pool:
         results = list(pool.map(one, items))
@@ -121,7 +136,9 @@ def main() -> None:
         "by_language": {lang: round(c / t, 4) for lang, (c, t) in sorted(by_lang.items())},
         "picked_busiest_decoy": round(sum(r["got"] == r["busiest_decoy"] for r in results) / n, 4),
         "unparsed": sum(r["got"] is None for r in results), "errors": sum("error" in r for r in results),
-        "cost_usd": round(sum(r["cost"] for r in results), 4),
+        "cost_usd": round(sum(r["cost"] for r in results) + prior_cost, 4),
+        **({"max_tokens": a.max_tokens, "resumed_from": Path(a.resume).name, "kept": len(kept)} if a.resume
+           else {"max_tokens": a.max_tokens}),
     }
     print(json.dumps(summary, indent=1))
     if a.out:

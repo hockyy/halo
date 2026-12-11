@@ -1,0 +1,52 @@
+# Kairos text LoRA on v4val/train. Select the learning rate and epochs on held-out channels.
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+# --- Dataset: {"prompt": [{"role": "user", "content": task}, {"role": "assistant", "content": letter}]} ---
+dataset:
+- /data/kairos/v4val/train/sft.jsonl
+conversation_field: prompt
+assistant_message_template: "<|im_start|>assistant\n"
+seed: 0
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+gradient_accumulation_steps: 4
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 8
+
+# --- Sequence length: four ~90 s transcripts run ~1.5-3k tokens; longer rows are dropped, not cut ---
+max_length: 8192
+packing: false
+
+# --- Output ---
+output_dir: checkpoints/kairos-qwen3-4b-v4val-lora
+eval_strategy: "no"
+save_steps: 1000
+save_total_limit: 1
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2

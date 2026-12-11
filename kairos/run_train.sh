@@ -31,3 +31,10 @@ EPOCHS="${2:-}"
 hf download hocky/kairos-laugh --repo-type dataset --local-dir /data/kairos --include "$PART" > /dev/null
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   halo launch sft "$CONFIG" -- --output_dir="$OUT" --report_to=none ${EPOCHS:+--num_train_epochs="$EPOCHS"}
+# Halo keeps the final adapter in the last checkpoint-N/ folder; copy it up so OUT itself is the adapter:
+#   bash kairos/run_eval.sh <base model> "$OUT" 0
+LAST="$(ls -d "$OUT"/checkpoint-* 2>/dev/null | sort -t- -k2 -n | tail -1)"
+if [ -n "$LAST" ] && [ ! -f "$OUT/adapter_config.json" ]; then
+  cp "$LAST"/adapter_config.json "$LAST"/adapter_model.safetensors "$OUT"/
+fi
+echo "adapter: $OUT"
