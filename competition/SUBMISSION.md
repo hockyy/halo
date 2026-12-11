@@ -30,7 +30,7 @@ on 2,493 training sets from 85 streams of 27 channels (v4/train). Halo itself is
 with identical answers, 1x H100.
 
 - 4-way accuracy, 161 eval items: 0.453 → 0.429
-- 4-way, the base averaged over all four letter orders (4 passes) against the adapter direct (1 pass): 0.472 → 0.429
+- 4-way, the base's letter-balanced pick (read from the ranking scout, every letter position used equally) against the adapter's direct answer: 0.472 → 0.429
 - 4-way, picked the busiest decoy (lower is better): 0.199 → 0.255
 - ranking 46 held-out streams, clear-pair accuracy (stream mean): 0.715 → 0.643
 - ranking, clear-pair accuracy, channel-macro: 0.727 → 0.668
