@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from kairos.prompt import LETTERS, messages, parse_letter  # noqa: E402
+from kairos.prompt import LETTERS, messages, parse_letter, text_prompt  # noqa: E402
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -64,15 +64,28 @@ def main() -> None:
     items = [json.loads(x) for x in items_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     if a.limit:
         items = items[: a.limit]
-    model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
+    from transformers import AutoConfig
+
+    text_model = "CausalLM" in " ".join(AutoConfig.from_pretrained(a.model).architectures or [])
+    if text_model:  # a text-only model reads the same task without sheets
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
+        proc = AutoTokenizer.from_pretrained(a.model)
+        tok = proc
+    else:
+        model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
+        proc = AutoProcessor.from_pretrained(a.model)
+        tok = proc.tokenizer
     if a.adapter:
         from peft import PeftModel
 
         model = PeftModel.from_pretrained(model, a.adapter)
     model.eval()
-    proc = AutoProcessor.from_pretrained(a.adapter or a.model)
-    proc.tokenizer.padding_side = "left"
-    sheets = not a.no_sheets
+    tok.padding_side = "left"
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    sheets = not a.no_sheets and not text_model
     gen_kw = {"max_new_tokens": a.max_new, "do_sample": a.temperature > 0}
     if a.temperature > 0:
         gen_kw["temperature"] = a.temperature
@@ -80,7 +93,8 @@ def main() -> None:
     results = []
     for i in range(0, len(items), a.batch):
         chunk = items[i: i + a.batch]
-        convs = [messages(it, folder, a.field, sheets, a.mode) for it in chunk]
+        convs = ([[{"role": "user", "content": text_prompt(it, a.field, a.mode)}] for it in chunk] if text_model
+                 else [messages(it, folder, a.field, sheets, a.mode) for it in chunk])
         inp = proc.apply_chat_template(convs, tokenize=True, add_generation_prompt=True, return_dict=True,
                                        return_tensors="pt", padding=True, enable_thinking=False).to(model.device)
         with torch.no_grad():

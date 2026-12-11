@@ -22,16 +22,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from kairos.prompt import messages  # noqa: E402
+from kairos.prompt import messages, text_prompt  # noqa: E402
 
 KEEP = ("id", "video", "channel", "channel_id", "language", "license", "title", "answer")
 
 
-def complete(item: dict) -> bool:
-    return all(c.get("sheet") and "nuance_text" in c for c in item["candidates"])
+def complete(item: dict, text_only: bool = False) -> bool:
+    return all((text_only or c.get("sheet")) and "nuance_text" in c for c in item["candidates"])
 
 
-def augment(data: Path, train: list[dict], combos: int, seed: int) -> list[dict]:
+def augment(data: Path, train: list[dict], combos: int, seed: int, text_only: bool = False) -> list[dict]:
     """Training sets drawn from each training stream's prepared moments (``DIR/moments/{video}.jsonl``): every moment
     that laughed at least MIN_LAUGHS times wins up to ``combos`` sets, each with three different decoys it out-laughed
     RATIO times, at a random letter. Streams without a moments file keep their seeded items."""
@@ -50,7 +50,7 @@ def augment(data: Path, train: list[dict], combos: int, seed: int) -> list[dict]
             continue
         rng = random.Random(f"{seed}:{video}:train")
         moments = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-        moments = [m for m in moments if m.get("sheet") and "nuance_text" in m]
+        moments = [m for m in moments if (text_only or m.get("sheet")) and "nuance_text" in m]
         head = {k: seeded[0].get(k) for k in ("video", "channel", "channel_id", "language", "license", "title")}
         n = 0
         for w in moments:
@@ -106,20 +106,21 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--image-root", default="data/kairos/train",
                     help="where the training run finds the train split, relative to the directory it starts in")
+    ap.add_argument("--text-only", action="store_true", help="no contact sheets: the prompt is text only")
     ap.add_argument("--combos", type=int, default=8,
                     help="training sets drawn per winning moment from a stream's moments (0: the seeded items only)")
     a = ap.parse_args()
     data, out = Path(a.data), Path(a.out)
     items = [json.loads(line) for f in sorted((data / "items").glob("*.jsonl"))
              for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
-    ready = [it for it in items if complete(it)]
+    ready = [it for it in items if complete(it, a.text_only)]
     print(f"{len(ready)}/{len(items)} items have every sheet and Scribe text", file=sys.stderr)
 
     splits: dict[str, list[dict]] = {"train": [], "eval": []}
     for it in ready:
         splits[side(it.get("channel_id") or it["video"], a.seed, a.eval_frac)].append(it)
     if a.combos:  # more training sets from each training stream's own moments (the eval keeps its seeded items)
-        splits["train"] = augment(data, splits["train"], a.combos, a.seed)
+        splits["train"] = augment(data, splits["train"], a.combos, a.seed, a.text_only)
     balance(splits["eval"], a.seed)  # every letter the answer to exactly a quarter of the eval (±1)
     videos = {}
     for name, rows in splits.items():
@@ -130,7 +131,8 @@ def main() -> None:
                 rec = {k: it.get(k) for k in KEEP}
                 rec["candidates"] = []
                 for c in it["candidates"]:
-                    shutil.copy2(data / c["sheet"], folder / c["sheet"])
+                    if c.get("sheet") and not a.text_only:
+                        shutil.copy2(data / c["sheet"], folder / c["sheet"])
                     rec["candidates"].append({k: c.get(k) for k in ("start", "end", "window", "laughs", "messages",
                                                                      "asr_text", "nuance_text", "sheet")})
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -141,6 +143,10 @@ def main() -> None:
 
     with open(out / "train" / "sft.jsonl", "w", encoding="utf-8") as f:
         for it in splits["train"]:
+            if a.text_only:
+                f.write(json.dumps({"prompt": [{"role": "user", "content": text_prompt(it)},
+                                               {"role": "assistant", "content": it["answer"]}]}, ensure_ascii=False) + "\n")
+                continue
             turn = messages(it, None, "nuance_text", sheets=False)  # text parts first, images put back in below
             parts = []
             for p in messages(it, Path(a.image_root), "nuance_text", sheets=True)[0]["content"]:

@@ -43,3 +43,8 @@ def parse_letter(text: str) -> str | None:
 
     m = re.search(r"Answer:\s*\(?([ABCD])\b", text) or re.search(r"\b([ABCD])\b", text.strip()[:20])
     return m.group(1) if m else None
+
+
+def text_prompt(item: dict, field: str = "nuance_text", mode: str = "direct") -> str:
+    """The same task for a text-only model: one string, no contact sheets."""
+    return "".join(p["text"] for p in messages(item, None, field, sheets=False, mode=mode)[0]["content"])
