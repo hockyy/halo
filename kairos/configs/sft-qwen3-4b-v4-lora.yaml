@@ -1,4 +1,4 @@
-# Kairos text LoRA on v4/train. Select the learning rate and epochs on held-out channels.
+# Kairos text LoRA on v4/train. Held-out validation selected R1.
 model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
 
 # --- Dataset: {"prompt": [{"role": "user", "content": task}, {"role": "assistant", "content": letter}]} ---

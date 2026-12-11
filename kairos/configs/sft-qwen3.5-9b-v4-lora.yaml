@@ -1,4 +1,4 @@
-# Kairos text LoRA on v4/train. Select the learning rate and epochs on held-out channels.
+# Kairos text LoRA on v4/train. Held-out validation selected R1.
 model_name_or_path: Qwen/Qwen3.5-9B
 attn_implementation: flash_attention_2
 

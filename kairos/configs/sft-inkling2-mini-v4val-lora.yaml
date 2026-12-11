@@ -1,0 +1,44 @@
+# Kairos letter SFT on one Hopper H200. The release dequantizes its frozen experts to BF16 at EP1.
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+model_revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
+pad_token: "<|endoftext|>"
+eos_token: "<|content_model_end_sampling|>"
+moe_balancing: none
+
+dataset:
+- /data/kairos/v4val/train/sft-inkling.jsonl
+conversation_field: prompt
+reasoning_effort_field: reasoning_effort
+train_on_completions_only: true
+assistant_message_template: "<|message_model|>"
+
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+packing: true
+max_length: 8192
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+seed: 0
+data_seed: 0
+learning_rate: 1.0e-04
+num_train_epochs: 2.0
+lr_scheduler_type: cosine
+warmup_steps: 8
+output_dir: checkpoints/kairos-inkling2-mini-v4val-lora
+eval_strategy: "no"
+save_steps: 1000
+save_total_limit: 1
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2

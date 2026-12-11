@@ -15,17 +15,16 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Kairos teaches a small model which moment of a live stream made its chat laugh. `kairos/` builds the data from CC BY
-YouTube streams:
-- **Labels:** exact, from the chat replays. Laugh messages are counted with a 6 s lag, and the winner drew at least 2x
-  the laughs of every decoy.
-- **Decoys:** the same stream's other busy chat moments.
-- **Moments:** each is an ElevenLabs Scribe transcript with sounds, pauses, speakers and loudness, and every candidate
-  has the same shape.
+Kairos finds the moment of a long live stream that made its chat laugh hardest, for the Poiesis clip scout. `kairos/`
+builds the data from CC BY YouTube streams:
+- **Labels:** exact, from the chat replays. Laugh messages are counted with a 6 s lag, and a winner drew at least 2x the
+  laughs of every other moment.
+- **Moments:** each is an ElevenLabs Scribe transcript with sounds, pauses, speakers and loudness.
 - **Split:** train and eval are split by channel.
 
-The model is Qwen3-4B-Instruct-2507 with a LoRA trained by Halo's SFT (`kairos/configs/sft-qwen3-4b-text-lora.yaml`).
-Halo itself is unchanged.
+The model is Qwen3-4B-Instruct-2507 with a LoRA trained by Halo's SFT on four-way choices
+(`kairos/configs/sft-qwen3-4b-text-lora.yaml`; 38 streams of 14 channels). Halo itself is unchanged. Our other
+entries are Ministral 3 8B (branch ft-mistral) and Gemma 4 E4B (branch ft-gemma).
 
 ## Result
 
@@ -33,35 +32,39 @@ Halo itself is unchanged.
 **0.329 for the base model, 0.404 fine-tuned.** Greedy decoding, at most 8 new tokens, seed 0, 3 repeats with identical
 answers, 1x H200.
 
-- accuracy, 161 eval items: 0.329 → 0.404
-- accuracy, the first release's 124 items: 0.347 → 0.411
-- accuracy, 37 items from 14 streams added after training: 0.270 → 0.378
-- picked the busiest decoy (lower is better): 0.186 → 0.224
-- scout, Spearman rho of a stream's 16 moments against chat's laughs (46 streams): 0.196 → 0.245
-- scout, top-3 yield: 0.564 → 0.560
+- 4-way accuracy, 37 items from 14 streams added after training: 0.270 → 0.378
+- 4-way, picked the busiest decoy (lower is better): 0.186 → 0.224
+- 4-way accuracy, mean of six identical retrains of the recipe: 0.329 → 0.340
+- ranking 46 held-out streams, clear-pair accuracy (stream mean): 0.653 → 0.651
+- ranking, clear-pair accuracy, channel-macro: 0.702 → 0.680
+- ranking, NDCG@3: 0.535 → 0.492
+- ranking, the 4-way winner ranked first among its four (161 items): 0.410 → 0.435
 - general check: GSM8K 0.91 → 0.94, MMLU 0.63 → 0.71, format instructions 0.967 → 0.967
 
 ## How to reproduce
 
 ```bash
-bash kairos/run_train.sh                                                               # retrain the adapter
-bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0  # score it
+bash kairos/run_train.sh                                                                     # retrain the adapter
+bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0        # 4-way pick (official)
+bash kairos/run_rank_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0   # ranking (second)
 ```
 
-Both need 1 GPU and were measured on an H200: training takes about 9 minutes, the eval about 2. The base model runs
-with `bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507`.
+All need 1 GPU and were measured on an H200; training takes about 9 minutes. The base model runs without the adapter
+argument. `bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 <output folder> 0` scores a retrained adapter.
 
 ## What it builds on
 
-- Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0); Qwen3-VL-8B-Instruct (the vision variant's base); Qwen3-VL-4B-Instruct (masks the on-screen chat)
+- Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0); Qwen3-VL-8B-Instruct (the vision variant's base); Qwen3-VL-4B-Instruct and Qwen3-VL-8B-Instruct (mask the on-screen chat)
 - CC BY YouTube streams, credited in attribution.csv of hocky/kairos-laugh
 - openai/gsm8k and cais/mmlu (the general check)
 
 ## Limits
 
-- **Not significant on its own:** +7.5 points, paired test p about 0.1; the 95% intervals of a 161-item eval overlap.
-- **Narrow training data:** 38 streams of 14 channels, so the adapter partly memorizes their moments (training loss
-  near zero); 17 more channels of YouTube captions did not help.
+- **Small, mostly letter-bias gain:** +7.5 points is not significant on its own (paired test, p about 0.1), and most of
+  it comes from removing the base model's letter bias.
+- **Unstable recipe:** six identical retrains scored 0.211-0.429 on the 4-way pick (mean 0.340, base 0.329).
+- **No ranking gain:** on the second benchmark the adapter does not beat its base (0.653 → 0.651).
+- **Narrow training data:** 38 streams of 14 channels.
 - **Mostly English eval:** 12 of 161 items are Indonesian or Malay.
 - **Labels** are what one stream's audience laughed at.
 - **New items** need the ElevenLabs API (Scribe).

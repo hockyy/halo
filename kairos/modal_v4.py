@@ -249,13 +249,17 @@ def publish_adapter(key, checkpoint):
     info = api.model_info(repo, files_metadata=True)
     if not info.private:
         raise ValueError(f"The destination {repo} is public")
-    existing = {f.rfilename for f in info.siblings}
-    if existing.intersection(shared.ADAPTER_FILES):
-        raise FileExistsError(f"The destination {repo} already has an adapter")
-    commit = api.upload_folder(repo_id=repo, folder_path=path, allow_patterns=shared.ADAPTER_FILES,
-                               parent_commit=info.sha, commit_message="Add validation-selected Kairos v4 LoRA")
-    remote = Path(snapshot_download(repo, revision=commit.oid, allow_patterns=shared.ADAPTER_FILES))
+    existing = {f.rfilename for f in info.siblings}.intersection(shared.ADAPTER_FILES)
+    if existing:
+        if existing != set(shared.ADAPTER_FILES):
+            raise FileExistsError(f"The destination {repo} already has a partial adapter")
+        revision = info.sha
+    else:
+        commit = api.upload_folder(repo_id=repo, folder_path=path, allow_patterns=shared.ADAPTER_FILES,
+                                   parent_commit=info.sha, commit_message="Add validation-selected Kairos v4 LoRA")
+        revision = commit.oid
+    remote = Path(snapshot_download(repo, revision=revision, allow_patterns=shared.ADAPTER_FILES))
     verified = {f: digest(remote / f) for f in shared.ADAPTER_FILES}
-    if verified != checkpoint["sha256"] or not api.model_info(repo, revision=commit.oid).private:
+    if verified != checkpoint["sha256"] or not api.model_info(repo, revision=revision).private:
         raise RuntimeError("Private adapter read-back did not match the evaluated checkpoint")
-    return {"repo": repo, "revision": commit.oid, "private": True, "sha256": verified}
+    return {"repo": repo, "revision": revision, "private": True, "sha256": verified}

@@ -79,8 +79,15 @@ def main() -> None:
         proc = tok = AutoTokenizer.from_pretrained(a.model)
     else:
         model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
-        proc = AutoProcessor.from_pretrained(a.model)
-        tok = proc.tokenizer
+        if model.config.model_type == "inkling2_loop":
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from kairos.inkling import direct_tokenizer
+
+            proc = tok = direct_tokenizer(a.model)
+            text_model = True
+        else:
+            proc = AutoProcessor.from_pretrained(a.model)
+            tok = proc.tokenizer
     if a.adapter:
         from peft import PeftModel
 

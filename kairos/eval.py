@@ -72,7 +72,12 @@ def main() -> None:
     model = model_cls.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
     # Halo trains these composite models on a single text string. Gemma trims each separate content part.
     text_input = text_model or (a.no_sheets and config.model_type in {"gemma4", "mistral3"})
-    if text_input:
+    if a.no_sheets and config.model_type == "inkling2_loop":
+        from kairos.inkling import direct_tokenizer
+
+        proc = tok = direct_tokenizer(a.model)
+        text_input = True
+    elif text_input:
         proc = AutoTokenizer.from_pretrained(a.model)
         tok = proc
     else:

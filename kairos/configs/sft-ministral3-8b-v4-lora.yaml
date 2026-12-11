@@ -1,4 +1,4 @@
-# Kairos text LoRA on v4/train. Select the learning rate and epochs on held-out channels.
+# Kairos text LoRA on v4/train. Held-out validation selected R2.
 model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
 use_liger_kernel: false  # Halo has no Liger applier for this class.
 
@@ -19,7 +19,7 @@ lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|
 per_device_train_batch_size: 4
 per_device_eval_batch_size: 4
 gradient_accumulation_steps: 4
-num_train_epochs: 2.0
+num_train_epochs: 1.0
 gradient_checkpointing_kwargs:
   use_reentrant: false
 learning_rate: 1.0e-04

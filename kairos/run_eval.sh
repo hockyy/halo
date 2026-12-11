@@ -17,15 +17,17 @@ ADAPTER="${2:-}"
 SEED="${3:-0}"
 DATA="${KAIROS_DATA:-data/kairos}"
 SET="${KAIROS_SET:-v3}"
+# The text sets carry no contact sheets, so they always run with --no-sheets: the same prompt for every model
+# (Gemma 4 and Ministral 3 need it to take their text path; for Qwen it changes nothing).
 case "$SET" in
-  v3)   ITEMS="v3/eval/items.jsonl";   FIELD="nuance_text"; GET="$ITEMS" ;;
-  v3vl) ITEMS="v3vl/eval/items.jsonl"; FIELD="nuance_text"; GET="v3vl/eval/*" ;;
-  v1)   ITEMS="data/eval/items.jsonl"; FIELD="nuance_text"; GET="$ITEMS" ;;
-  vl)   ITEMS="vl/eval/items.jsonl";   FIELD="nuance_text"; GET="vl/eval/*" ;;
-  v2)   ITEMS="v2/eval/items.jsonl";   FIELD="asr_text";    GET="$ITEMS" ;;
+  v3)   ITEMS="v3/eval/items.jsonl";   FIELD="nuance_text"; GET="$ITEMS"; TEXT="--no-sheets" ;;
+  v3vl) ITEMS="v3vl/eval/items.jsonl"; FIELD="nuance_text"; GET="v3vl/eval/*"; TEXT="" ;;
+  v1)   ITEMS="data/eval/items.jsonl"; FIELD="nuance_text"; GET="$ITEMS"; TEXT="--no-sheets" ;;
+  vl)   ITEMS="vl/eval/items.jsonl";   FIELD="nuance_text"; GET="vl/eval/*"; TEXT="" ;;
+  v2)   ITEMS="v2/eval/items.jsonl";   FIELD="asr_text";    GET="$ITEMS"; TEXT="--no-sheets" ;;
   *) echo "unknown KAIROS_SET=$SET (v3, v3vl, v1, vl or v2)" >&2; exit 2 ;;
 esac
 hf download hocky/kairos-laugh --repo-type dataset --local-dir "$DATA" --include "$GET" > /dev/null
 # shellcheck disable=SC2086
 python kairos/eval.py --model "$MODEL" ${ADAPTER:+--adapter "$ADAPTER"} --items "$DATA/$ITEMS" --field "$FIELD" \
-  --seed "$SEED" --batch 8 ${KAIROS_EXTRA:-}
+  --seed "$SEED" --batch 8 $TEXT ${KAIROS_EXTRA:-}
