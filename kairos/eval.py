@@ -56,7 +56,9 @@ def main() -> None:
     a = ap.parse_args()
 
     import torch
-    from transformers import AutoModelForImageTextToText, AutoProcessor, set_seed
+    from transformers import (
+        AutoConfig, AutoModelForCausalLM, AutoModelForImageTextToText, AutoProcessor, AutoTokenizer, set_seed,
+    )
 
     set_seed(a.seed)
     items_path = Path(a.items)
@@ -64,17 +66,16 @@ def main() -> None:
     items = [json.loads(x) for x in items_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     if a.limit:
         items = items[: a.limit]
-    from transformers import AutoConfig
-
-    text_model = "CausalLM" in " ".join(AutoConfig.from_pretrained(a.model).architectures or [])
-    if text_model:  # a text-only model reads the same task without sheets
-        from transformers import AutoModelForCausalLM, AutoTokenizer
-
-        model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
+    config = AutoConfig.from_pretrained(a.model)
+    text_model = "CausalLM" in " ".join(config.architectures or [])
+    model_cls = AutoModelForCausalLM if text_model else AutoModelForImageTextToText
+    model = model_cls.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
+    # Halo trains these composite models on a single text string. Gemma trims each separate content part.
+    text_input = text_model or (a.no_sheets and config.model_type in {"gemma4", "mistral3"})
+    if text_input:
         proc = AutoTokenizer.from_pretrained(a.model)
         tok = proc
     else:
-        model = AutoModelForImageTextToText.from_pretrained(a.model, dtype=torch.bfloat16, device_map="auto")
         proc = AutoProcessor.from_pretrained(a.model)
         tok = proc.tokenizer
     if a.adapter:
@@ -93,7 +94,7 @@ def main() -> None:
     results = []
     for i in range(0, len(items), a.batch):
         chunk = items[i: i + a.batch]
-        convs = ([[{"role": "user", "content": text_prompt(it, a.field, a.mode)}] for it in chunk] if text_model
+        convs = ([[{"role": "user", "content": text_prompt(it, a.field, a.mode)}] for it in chunk] if text_input
                  else [messages(it, folder, a.field, sheets, a.mode) for it in chunk])
         inp = proc.apply_chat_template(convs, tokenize=True, add_generation_prompt=True, return_dict=True,
                                        return_tensors="pt", padding=True, enable_thinking=False).to(model.device)

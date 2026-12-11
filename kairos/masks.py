@@ -75,6 +75,9 @@ def ask(model, proc, images: list[Image.Image]) -> list[list | None]:
 
 
 def frames_of(section: Path) -> list[Image.Image]:
+    pre = section.parent.parent / "frames" / section.stem
+    if pre.is_dir():  # taken out beforehand with --extract, for a machine without ffmpeg
+        return [Image.open(p).convert("RGB").copy() for p in sorted(pre.glob("*.png"), key=lambda p: int(p.stem))]
     images = []
     with tempfile.TemporaryDirectory() as tmp:
         for i, t in enumerate(media.sheet_times(media.duration(section))):
@@ -89,13 +92,31 @@ def main() -> None:
     ap.add_argument("--model", default="Qwen/Qwen3-VL-4B-Instruct")
     ap.add_argument("--batch", type=int, default=6)
     ap.add_argument("--preview", type=int, default=0)
+    ap.add_argument("--extract", action="store_true",
+                    help="only take each unmasked section's frames out to DIR/frames/ (ffmpeg, no GPU); a run on a "
+                         "machine without ffmpeg then reads them from there")
     a = ap.parse_args()
     data = Path(a.data)
     out_dir = data / "masks"
     out_dir.mkdir(exist_ok=True)
-    todo = [p for p in sorted((data / "media").glob("*.mp4"))
-            if SECTION.fullmatch(p.name) and not (out_dir / f"{p.stem}.json").exists()]
+    sections = {p.stem: p for p in sorted((data / "media").glob("*.mp4")) if SECTION.fullmatch(p.name)}
+    for d in sorted((data / "frames").glob("*")) if (data / "frames").is_dir() else []:
+        sections.setdefault(d.name, data / "media" / f"{d.name}.mp4")  # frames only: the section itself isn't here
+    todo = [p for stem, p in sorted(sections.items()) if not (out_dir / f"{stem}.json").exists()]
     print(f"{len(todo)} sections without masks", file=sys.stderr)
+    if a.extract:
+        for sec in todo:
+            if not sec.exists() or (data / "frames" / sec.stem).is_dir():
+                continue
+            try:
+                images = frames_of(sec)
+            except Exception:  # a broken section: no frames, no mask, no sheet
+                print(f"  no frames: {sec.name}", file=sys.stderr)
+                continue
+            (data / "frames" / sec.stem).mkdir(parents=True, exist_ok=True)
+            for i, im in enumerate(images):
+                im.save(data / "frames" / sec.stem / f"{i}.png")
+        return
     if not todo:
         return
     model, proc = load(a.model)
