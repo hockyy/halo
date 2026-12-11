@@ -1,4 +1,4 @@
-"""Inkling's direct-answer chat format and the corresponding Kairos SFT rows."""
+"""Add the native Inkling reasoning-effort field to the pinned Kairos SFT rows."""
 
 import argparse
 import hashlib
@@ -13,19 +13,6 @@ TRAIN = {
     "v4val": (1420, "b5cc4045c3245bf51722dcd32623a818e083d7ff18335f7218a2246e9d1ce4cd"),
     "v4": (2493, "d2fe8c7ccb815f6ca61114af38337b0ab8adc1f849b035da8be76b3c7711c2cc"),
 }
-
-
-def direct_tokenizer(model):
-    from transformers import AutoTokenizer  # noqa: PLC0415
-
-    tokenizer = AutoTokenizer.from_pretrained(model)
-    # The release template ignores enable_thinking and add_generation_prompt. A completed text
-    # answer has this exact two-token header, including when reasoning_effort is "none".
-    tokenizer.chat_template = (
-        "{%- set reasoning_effort = 'none' -%}" + tokenizer.get_chat_template()
-        + "{%- if add_generation_prompt -%}<|message_model|><|content_text|>{%- endif -%}"
-    )
-    return tokenizer
 
 
 def prepare_train(split, root):

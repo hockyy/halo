@@ -1,10 +1,11 @@
-"""Score 16 busy moments per stream with a reward head, balanced quads, or digit ratings."""
+"""Score 16 busy moments with a reward head, balanced quads, digit ratings, or a both-order pairwise round-robin."""
 
 import argparse
 import hashlib
 import json
 import math
 import sys
+from itertools import combinations
 from pathlib import Path
 
 import torch
@@ -24,17 +25,20 @@ from transformers.utils.hub import cached_file
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from kairos.eval import inkling_direct_tokenizer  # noqa: E402
+from kairos.pairwise import pair_prompt  # noqa: E402
 from kairos.prompt import LETTERS, text_prompt  # noqa: E402
 from kairos.rank_input import MODELS, balanced_groups, moment_text, reward_turns  # noqa: E402
-from kairos.rank_metrics import stream_ranking  # noqa: E402
+from kairos.rank_metrics import opponent_means, stream_ranking  # noqa: E402
 from kairos.scout import spearman  # noqa: E402
 
 EVAL_MODELS = {
     **MODELS,
+    "thinkingmachines/Inkling-2-Mini": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
     "mistralai/Ministral-3-8B-Instruct-2512-BF16": "fb3313d27dd71163eb24636a1845883489b542f2",
     "google/gemma-4-E4B-it": "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c",
 }
-SCORERS = ("auto", "rm", "scout-balanced", "rate")
+SCORERS = ("auto", "rm", "scout-balanced", "rate", "pairwise")
 
 
 def balanced_prompts(moments, video, seed):
@@ -75,7 +79,11 @@ class Scorer:
         rev = EVAL_MODELS.get(model_id)
         config = AutoConfig.from_pretrained(model_id, revision=rev)
         self.text_composite = not is_reward and config.model_type in {"mistral3", "gemma4"}
-        self.tok = AutoTokenizer.from_pretrained(model_id, revision=rev)
+        if config.model_type == "inkling2_loop" and not is_reward:
+            self.tok = inkling_direct_tokenizer(model_id, revision=rev)
+            self.text_composite = True
+        else:
+            self.tok = AutoTokenizer.from_pretrained(model_id, revision=rev)
         self.tok.padding_side = "right" if is_reward else "left"
         if self.tok.pad_token_id is None:
             self.tok.pad_token = self.tok.eos_token
@@ -90,7 +98,7 @@ class Scorer:
             model_cls = AutoModelForImageTextToText
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         # Gemma's audio tower cannot use SDPA. Let Transformers choose per tower as in eval.py.
-        attention = {} if config.model_type == "gemma4" else {"attn_implementation": "sdpa"}
+        attention = {} if config.model_type in {"gemma4", "inkling2_loop"} else {"attn_implementation": "sdpa"}
         self.model = model_cls.from_pretrained(
             model_id, revision=rev, config=config, **attention,
             dtype=torch.bfloat16 if self.device == "cuda" else torch.float32, device_map={"": self.device},
@@ -155,6 +163,17 @@ class Scorer:
                                  "mean_non_answer_mass": sum(outside) / len(outside)}
 
     def stream(self, moments, video, seed):
+        if self.kind == "pairwise":
+            pairs = list(combinations(range(len(moments)), 2))
+            prompts = [pair_prompt(moments[a], moments[b]) for i, j in pairs for a, b in ((i, j), (j, i))]
+            logits, diagnostics = self.answer_logits(prompts, "AB")
+            p_a = logits.double().softmax(-1)[:, 0].tolist()
+            matrix = [[0.5] * len(moments) for _ in moments]
+            for k, (i, j) in enumerate(pairs):
+                # (P(A|i,j) + P(B|j,i))/2. Differencing P(A) cancels a constant slot bias exactly.
+                p_i = 0.5 + 0.5 * (p_a[2 * k] - p_a[2 * k + 1])
+                matrix[i][j], matrix[j][i] = p_i, 1.0 - p_i
+            return opponent_means(matrix, range(len(moments))), {**diagnostics, "pairwise_win_probabilities": matrix}
         if self.kind == "rm":
             return self.rewards([reward_turns(m) for m in moments]), {}
         if self.kind == "rate":

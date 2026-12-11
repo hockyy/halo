@@ -1,4 +1,5 @@
 # Kairos letter SFT on one Hopper H200. The release dequantizes its frozen experts to BF16 at EP1.
+# Validation selected R1: two epochs at 1e-4, seed 0.
 model_name_or_path: thinkingmachines/Inkling-2-Mini
 model_revision: fcd43a4241eb71e9f56f5f4d4bb125438cc613d9
 pad_token: "<|endoftext|>"
