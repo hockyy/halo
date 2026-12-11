@@ -5,67 +5,60 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: ft-hf
-- Model: Qwen/Qwen3-4B-Instruct-2507
+- Track: ft-mistral
+- Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
 - Category (optimization tracks): not applicable
 - Reference row (optimization tracks): not applicable
-- Best-use tracks: modal, lovable, openrouter
+- Best-use tracks: none on this branch (they are listed on the ft-hf entry, branch work)
 - Team lead: @hockyy
-- Branch of the public fork that holds the final code: work
+- Branch of the public fork that holds the final code: ft-mistral
 
 ## What changed and why
 
 Kairos finds the moment of a long live stream that made its chat laugh hardest, for the Poiesis clip scout. `kairos/`
-builds the data from CC BY YouTube streams:
-- **Labels:** exact, from the chat replays. Laugh messages are counted with a 6 s lag, and a winner drew at least 2x the
-  laughs of every other moment.
-- **Moments:** each is an ElevenLabs Scribe transcript with sounds, pauses, speakers and loudness.
-- **Split:** train and eval are split by channel.
+builds the data from CC BY YouTube streams: exact labels from the chat replays (laugh messages counted with a 6 s lag;
+a winner drew at least 2x the laughs of every other moment), each moment an ElevenLabs Scribe transcript with sounds,
+pauses, speakers and loudness, and train and eval split by channel.
 
-The model is Qwen3-4B-Instruct-2507 with a LoRA trained by Halo's SFT on four-way choices
-(`kairos/configs/sft-qwen3-4b-text-lora.yaml`; 38 streams of 14 channels). Halo itself is unchanged. Our other
-entries are Ministral 3 8B (branch ft-mistral) and Gemma 4 E4B (branch ft-gemma).
+The model is Ministral 3 8B with a LoRA trained by Halo's SFT on four-way choices: `kairos/configs/sft-ministral3-8b-v4-lora.yaml`, 1 epoch at learning rate 1e-4 (recipe R2, chosen out of three on 7 validation channels),
+on 2,493 training sets from 85 streams of 27 channels (v4/train). Halo itself is unchanged.
 
 ## Result
 
 4-way accuracy on 161 held-out items (46 streams, 18 channels never in training; letters balanced, chance 0.25):
-**0.329 for the base model, 0.404 fine-tuned.** Greedy decoding, at most 8 new tokens, seed 0, 3 repeats with identical
-answers, 1x H200.
+**0.410 for the base model, 0.478 fine-tuned.** Greedy decoding, at most 8 new tokens, seed 0, 3 repeats
+with identical answers, 1x H100.
 
-- 4-way accuracy, 37 items from 14 streams added after training: 0.270 → 0.378
-- 4-way, picked the busiest decoy (lower is better): 0.186 → 0.224
-- 4-way accuracy, mean of six identical retrains of the recipe: 0.329 → 0.340
-- ranking 46 held-out streams, clear-pair accuracy (stream mean): 0.653 → 0.651
-- ranking, clear-pair accuracy, channel-macro: 0.702 → 0.680
-- ranking, NDCG@3: 0.535 → 0.492
-- ranking, the 4-way winner ranked first among its four (161 items): 0.410 → 0.435
-- general check: GSM8K 0.91 → 0.94, MMLU 0.63 → 0.71, format instructions 0.967 → 0.967
+- 4-way accuracy, 161 eval items: 0.410 → 0.478
+- 4-way accuracy, mean of three identical retrains (0.478, 0.503, 0.478): 0.410 → 0.486
+- 4-way, the base averaged over all four letter orders (4 passes) against the adapter direct (1 pass): 0.472 → 0.478
+- 4-way, picked the busiest decoy (lower is better): 0.230 → 0.168
+- ranking 46 held-out streams, clear-pair accuracy (stream mean): 0.684 → 0.679
+- ranking, clear-pair accuracy, channel-macro: 0.707 → 0.696
+- ranking, NDCG@3: 0.562 → 0.580
+- general check: GSM8K 0.92 → 0.90, MMLU 0.67 → 0.67, format instructions 0.867 → 0.900
 
 ## How to reproduce
 
 ```bash
-bash kairos/run_train.sh                                                                     # retrain the adapter
-bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0        # 4-way pick (official)
-bash kairos/run_rank_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0   # ranking (second)
+bash kairos/run_train_mistral.sh                                       # retrain the adapter (about 18 minutes on one H100)
+bash kairos/run_eval.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 hocky/kairos-ministral3-8b-v4-lora 0        # 4-way pick (official)
+bash kairos/run_rank_eval.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 hocky/kairos-ministral3-8b-v4-lora 0   # ranking (second)
 ```
 
-All need 1 GPU and were measured on an H200; training takes about 9 minutes. The base model runs without the adapter
-argument. The retrained adapter is written to `checkpoints/kairos-v1-lora`;
-`bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 checkpoints/kairos-v1-lora 0` scores it.
+The base model runs without the adapter argument. The retrained adapter is written to `checkpoints/kairos-ministral3-8b-v4-lora`;
+`bash kairos/run_eval.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 checkpoints/kairos-ministral3-8b-v4-lora 0` scores it.
 
 ## What it builds on
 
-- Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0); Qwen3-VL-8B-Instruct (the vision variant's base); Qwen3-VL-4B-Instruct and Qwen3-VL-8B-Instruct (mask the on-screen chat)
+- mistralai/Ministral-3-8B-Instruct-2512-BF16 (base model, Apache-2.0)
 - CC BY YouTube streams, credited in attribution.csv of hocky/kairos-laugh
 - openai/gsm8k and cais/mmlu (the general check)
 
 ## Limits
 
-- **Small, mostly letter-bias gain:** +7.5 points is not significant on its own (paired test, p about 0.1), and most of
-  it comes from removing the base model's letter bias.
-- **Unstable recipe:** six identical retrains scored 0.211-0.429 on the 4-way pick (mean 0.340, base 0.329).
-- **No ranking gain:** on the second benchmark the adapter does not beat its base (0.653 → 0.651).
-- **Narrow training data:** 38 streams of 14 channels.
+- **Mostly letter-bias removal:** base direct 66/161, base averaged over four letter orders 76/161, adapter direct 77/161.
+- **No ranking gain:** on the second benchmark the adapter does not beat its base.
 - **Mostly English eval:** 12 of 161 items are Indonesian or Malay.
 - **Labels** are what one stream's audience laughed at.
 - **New items** need the ElevenLabs API (Scribe).
