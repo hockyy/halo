@@ -111,7 +111,7 @@ finetune:
   generated_with: ["ElevenLabs: scribe_v3 (transcripts with audio events, the text every model reads)", "Qwen: Qwen3-VL-4B-Instruct (finds the on-screen chat box to mask in each frame of the contact sheets; the vision variant only)", "Qwen: Qwen3-VL-8B-Instruct (a second masking pass on the finished contact sheets: alerts, highlighted messages, tickers; the vision variant only)", "YouTube: automatic speech recognition (asr_text field; trains only the v3 ablation)"]    # models that generated the data, each as "<service>: <model>"
   eval_command: "bash kairos/run_eval.sh MODEL [ADAPTER] [SEED] (base: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507; ours: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0). The second benchmark, ranking: bash kairos/run_rank_eval.sh with the same arguments."      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "https://huggingface.co/datasets/hocky/kairos-laugh (v3/eval/items.jsonl: the 161 four-way items; rank/eval: the 46 held-out streams, 736 moments, for the ranking benchmark; the generator is kairos/build.py and kairos/export.py)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
-  post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/hockyyyyyyy/status/2131396740460970020"  # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
