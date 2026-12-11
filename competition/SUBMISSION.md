@@ -30,12 +30,12 @@ on 2,493 training sets from 85 streams of 27 channels (v4/train). Halo itself is
 with identical answers, 1x H100.
 
 - 4-way accuracy, 161 eval items: 0.410 → 0.478
-- 4-way accuracy, mean of three identical retrains (0.478, 0.503, 0.478): 0.410 → 0.486
-- 4-way, the base averaged over all four letter orders (4 passes) against the adapter direct (1 pass): 0.472 → 0.478
+- 4-way accuracy, mean of three identical retrains (0.478, 0.503, 0.478): 0.410 → 0.487
+- 4-way, the base's letter-balanced pick (read from the ranking scout, every letter position used equally) against the adapter's direct answer: 0.472 → 0.478
 - 4-way, picked the busiest decoy (lower is better): 0.230 → 0.168
 - ranking 46 held-out streams, clear-pair accuracy (stream mean): 0.684 → 0.679
 - ranking, clear-pair accuracy, channel-macro: 0.707 → 0.696
-- ranking, NDCG@3: 0.562 → 0.580
+- ranking, NDCG@3: 0.561 → 0.580
 - general check: GSM8K 0.92 → 0.90, MMLU 0.67 → 0.67, format instructions 0.867 → 0.900
 
 ## How to reproduce
@@ -57,7 +57,7 @@ The base model runs without the adapter argument. The retrained adapter is writt
 
 ## Limits
 
-- **Mostly letter-bias removal:** base direct 66/161, base averaged over four letter orders 76/161, adapter direct 77/161.
+- **Mostly letter-bias removal:** base direct 66/161, base letter-balanced pick (ranking scout) 76/161, adapter direct 77/161.
 - **No ranking gain:** on the second benchmark the adapter does not beat its base.
 - **Mostly English eval:** 12 of 161 items are Indonesian or Malay.
 - **Labels** are what one stream's audience laughed at.
