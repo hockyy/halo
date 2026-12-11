@@ -224,11 +224,13 @@ def gate_report(root):
             lines.append(f"| {ch} | {ref} | {d['pairs']['sqrt']:+.4f} | {d['pairs']['stream']:+.4f} | "
                          f"{d['pairs']['macro']:+.4f} | {d['wins']} | {d['ndcg3']['sqrt']:+.4f} |")
     cv_cost = sum(j["usd"] for j in ledger["jobs"] if j["name"].startswith("kairos-rank-cv-"))
+    billing = "Posted" if all(j.get("billing_source") for j in ledger["jobs"]) else "Estimated"
+    total = ledger["gpu_usd"] + ledger["cpu_usd"]
     lines.extend(["", "## Cost and checks", "",
-                  f"Estimated GPU cost through Phase 2 was ${ledger['gpu_usd']:.2f} of the $25 budget, "
-                  f"including ${cv_cost:.2f} for the 16 cross-validation fits and their held-out scoring. "
-                  f"CPU and other host charges were approximately ${ledger['cpu_usd']:.2f}. "
-                  "The cost ledger includes failed starts. [Cost ledger](costs.json)", "",
+                  f"{billing} compute cost through Phase 2 was ${total:.4f} of the $25 budget, including "
+                  f"${ledger['gpu_usd']:.4f} for GPUs and ${ledger['cpu_usd']:.4f} for CPU and host charges. "
+                  f"The 16 cross-validation fits with held-out scoring cost ${cv_cost:.4f}. "
+                  "Totals include failed starts. [Cost ledger](costs.json)", "",
                   "The smoke run exposed two Halo launcher constraints, recorded with its checks. The first Modal "
                   "R1 worker lacked the job module at import time. The replacement included it and trained the "
                   "registered recipe. One validation worker stopped before model loading because the Hub client "

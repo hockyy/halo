@@ -5,15 +5,19 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import modal
 
 from kairos import modal_v4 as v4
 from kairos.eval import busiest_decoy
+from kairos.inkling import TRAIN
 from kairos.prompt import text_prompt
 
 MODEL = "thinkingmachines/Inkling-2-Mini"
@@ -73,11 +77,15 @@ def prepare():
 @app.local_entrypoint()
 def warm():
     results.mkdir(exist_ok=True, parents=True)
+    if (results / "inputs.json").exists():
+        raise FileExistsError("Pinned Inkling inputs already exist in the result directory")
     record = prepare.remote()
-    prior = json.loads((results.parent / "inputs.json").read_text(encoding="utf-8"))["data"]
-    for name in (v4.VAL, v4.FROZEN, "v4val/train/sft.jsonl", "v4/train/sft.jsonl"):
-        if record["sha256"][name] != prior["sha256"][name]:
-            raise ValueError(f"Input drift for {name}")
+    frozen_hash = "cd2a1db66fb16c76b94426c49f38617ebaf826e3d336381c58677c308fb903b3"
+    expected = {f"{k}/train/sft.jsonl": v[1] for k, v in TRAIN.items()}
+    expected.update({v4.VAL: "794295902673f17ae5875974f0f93e0384c7ca14440a66aaf0e22e9eb077dc17",
+                     FROZEN: frozen_hash, v4.FROZEN: frozen_hash})
+    if record["sha256"] != expected:
+        raise ValueError("Input drift against the registered v4 splits")
     with (results / "inputs.json").open("x", encoding="utf-8") as out:
         json.dump(record, out, indent=2)
     sys.stdout.write("Pinned Inkling weights and Kairos inputs are ready.\n")
@@ -212,17 +220,48 @@ def run_one(name, recipe, stages, minutes):
 
 
 def check_budget(new_minutes):
-    # $6 per H200 hour covers the GPU, four CPU cores and 64 GiB at the posted rates.
-    # Allow a minute of allocation overhead per worker and reserve $0.50 for CPU-only stages.
-    reserved = new_minutes
-    for path in results.glob("*/run.json"):
+    # A pending HF refit or ranking reserves its whole timeout. A completed job uses provider time.
+    bill_file = results / "billing.json"
+    bill = json.loads(bill_file.read_text(encoding="utf-8")) if bill_file.exists() else {}
+    posted = bill.get("modal_total_usd", 0.0)
+    covered = {key for key, item in bill.get("apps", {}).items() if item["state"] == "stopped" and item["usd"]}
+    total = posted + 0.25 + new_minutes * 0.10  # H200, four CPU cores and 64 GiB on Modal.
+    rank_root = results.parent.parent / "results-rank" / "frozen-scout"
+    rank_paths = [rank_root / name / "run.json" for name in ("inkling-base", "inkling-v4")]
+    for path in [*results.glob("*/run.json"), *rank_paths]:
+        if not path.exists():
+            total += 36 * 0.083333  # The required HF scout has a 35-minute timeout.
+            continue
         run = json.loads(path.read_text(encoding="utf-8"))
         for attempt in run["attempts"]:
-            seconds = attempt["seconds"]
-            actual = seconds.get("gpu", seconds.get("gpu_estimated"))
-            reserved += (actual / 60 if actual is not None else attempt["minutes_limit"]) + 1
-    if 0.50 + reserved * 6.0 / 60 > 30:
-        raise ValueError(f"GPU timeouts would reserve more than $30 ({reserved:.1f} H200 minutes)")
+            if run.get("provider") == "HF Jobs":
+                total += attempt.get("provider_usd_upper_estimate", (attempt["minutes_limit"] + 1) * 0.083333)
+            elif attempt["app_id"] not in covered:
+                seconds = attempt["seconds"]
+                actual = seconds.get("gpu", seconds.get("gpu_estimated"))
+                total += ((actual / 60 if actual is not None else attempt["minutes_limit"]) + 1) * 0.10
+    if total > 40:
+        raise ValueError(f"GPU timeouts would reserve more than $40 ({total:.2f} USD)")
+
+
+@app.local_entrypoint()
+def select():
+    from kairos.sweep_v4 import choose  # noqa: PLC0415
+
+    paths = {r: results / r / "val.json" for r in v4.RECIPES}
+    choice = choose(paths)
+    signatures = []
+    for path in paths.values():
+        rows = json.loads(path.read_text(encoding="utf-8"))["results"]
+        signatures.append([(r["id"], r["answer"]) for r in rows])
+    if not all(signature == signatures[0] for signature in signatures):
+        raise ValueError("The recipes did not score the same validation items")
+    choice["split"] = v4.VAL
+    choice["selected_utc"] = datetime.now(UTC).isoformat()
+    with (results / "selection.json").open("x", encoding="utf-8") as out:
+        json.dump(choice, out, indent=2)
+        out.write("\n")
+    sys.stdout.write(json.dumps(choice) + "\n")
 
 
 @app.local_entrypoint()
@@ -247,6 +286,8 @@ def jobs(names: str, minutes: str, stages: str = "", selected: str = ""):
         phases = stages.split(",") if stages else default
         allowed = ({"val", "frozen", "general"} if name == "base" else
                    {"train", "val"} if name in v4.RECIPES else {"train", "frozen", "general"})
+        if name in v4.RECIPES and phases == ["frozen"] and (results / "selection.json").is_file():
+            allowed.add("frozen")
         if not set(phases) <= allowed or len(phases) != len(set(phases)):
             raise ValueError(f"Invalid phases for {name}")
         plans.append((name, recipe, phases, limit))
@@ -300,21 +341,90 @@ def publish(name: str):
     save(folder / "adapter.json", publish_private.remote(name, run["checkpoint"]))
 
 
-@app.function(image=image, volumes={"/cache": volume}, cpu=2, memory=8192, timeout=600,
+@app.function(image=image, volumes={"/cache": volume}, cpu=1, memory=2048, timeout=180,
+              retries=0, single_use_containers=True)
+def clear_verified(receipts):
+    paths = []
+    for name, receipt in receipts.items():
+        path = Path(receipt["path"])
+        if path.parent.parent != STAGING or path.name != name or name not in NAMES - {"base"}:
+            raise ValueError("A checkpoint is outside the task's staging directory")
+        if not path.exists():
+            continue
+        if path.is_symlink() or path.parent.is_symlink() or path.resolve().parent.parent != STAGING.resolve():
+            raise ValueError("A staging directory resolves outside the recorded location")
+        if {p.name for p in path.iterdir()} != set(v4.shared.ADAPTER_FILES):
+            raise ValueError("A staging directory contains unexpected files")
+        if any((path / f).is_symlink() for f in v4.shared.ADAPTER_FILES):
+            raise ValueError("A staged adapter file is a symlink")
+        if {f: v4.digest(path / f) for f in v4.shared.ADAPTER_FILES} != receipt["sha256"]:
+            raise ValueError("A staging receipt no longer matches")
+        paths.append(path)
+    for path in paths:
+        for filename in v4.shared.ADAPTER_FILES:
+            (path / filename).unlink()
+        path.rmdir()
+        if not any(path.parent.iterdir()):
+            path.parent.rmdir()
+    if STAGING.exists() and not any(STAGING.iterdir()):
+        STAGING.rmdir()
+    volume.commit()
+    return {"cleared": [p.name for p in paths]}
+
+
+@app.local_entrypoint()
+def clear_staging():
+    receipts = {}
+    for path in results.glob("*/run.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        checkpoint = record.get("checkpoint")
+        if not checkpoint or not Path(checkpoint["path"]).as_posix().startswith(STAGING.as_posix() + "/"):
+            continue
+        name = record["run"]
+        score = "val.json" if name in v4.RECIPES else "frozen.json"
+        if not (path.parent / score).is_file():
+            raise ValueError(f"Missing evaluation for {name}")
+        if name not in v4.RECIPES:
+            hub = json.loads((path.parent / "adapter.json").read_text(encoding="utf-8"))
+            if not hub["private"] or hub["sha256"] != checkpoint["sha256"]:
+                raise ValueError(f"Missing verified private adapter for {name}")
+        receipts[name] = checkpoint
+    save(results / "staging-cleanup.json", clear_verified.remote(receipts))
+
+
+@app.function(image=image, volumes={"/cache": volume}, cpu=8, memory=24576, timeout=1500,
               retries=0, single_use_containers=True)
 def verify_image(model_dir):
-    env = dict(os.environ, KAIROS_INKLING_SNAPSHOT=model_dir, HF_HUB_OFFLINE="1")
+    env = dict(os.environ, KAIROS_INKLING_SNAPSHOT=model_dir, HF_HUB_OFFLINE="1", TRANSFORMERS_VERBOSITY="error")
     checks = {
-        "prompt_and_mask": [sys.executable, "-m", "pytest", "-q", "-c", "/dev/null",
+        "prompt_and_mask": [sys.executable, "-m", "pytest", "-q", "--tb=short", "--disable-warnings", "-c", "/dev/null",
                             "-p", "no:cacheprovider", "kairos/test_inkling_eval.py"],
         "lint": ["ruff", "check", "kairos/inkling.py", "kairos/modal_inkling.py", "kairos/test_inkling_eval.py"],
-        "conventions": [sys.executable, "-m", "pytest", "-q", "-m", "cpu", "tests/cpu/conventions"],
+        "conventions": [sys.executable, "-m", "pytest", "-q", "--tb=line", "--disable-warnings", "-n", "4",
+                        "--dist=loadfile", "-m", "cpu", "tests/cpu/conventions"],
     }
     output = {}
-    for label, argv in checks.items():
-        run = subprocess.run(argv, cwd="/workspace", env=env, text=True, errors="replace",
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300, check=False)
-        output[label] = {"returncode": run.returncode, "output": run.stdout[-8000:]}
+    with TemporaryDirectory() as tmp:
+        for label, argv in checks.items():
+            cwd = Path("/workspace")
+            if label == "conventions" and not (cwd / "tests/cpu/conventions").is_dir():
+                commit = "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
+                archive = Path(tmp) / "halo.tar.gz"
+                url = f"https://codeload.github.com/whitecircle/halo/tar.gz/{commit}"
+                urllib.request.urlretrieve(url, archive)
+                with tarfile.open(archive) as tar:
+                    tar.extractall(tmp, filter="data")
+                cwd = Path(tmp) / f"halo-{commit}"
+            try:
+                limit = 1200 if label == "conventions" else 180
+                run_env = dict(env, PYTHONPATH=str(cwd) + os.pathsep + env.get("PYTHONPATH", ""))
+                if label == "conventions":
+                    run_env.update({"GLOO_SOCKET_IFNAME": "lo", "OMP_NUM_THREADS": "1"})
+                run = subprocess.run(argv, cwd=cwd, env=run_env, text=True, errors="replace",
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit, check=False)
+                output[label] = {"returncode": run.returncode, "output": run.stdout}
+            except subprocess.TimeoutExpired:
+                output[label] = {"returncode": 124, "output": f"The CPU check exceeded {limit} seconds."}
     return output
 
 
@@ -324,3 +434,5 @@ def verify():
     checks = verify_image.remote(inputs["model_dir"])
     save(results / "image-checks.json", checks)
     sys.stdout.write(str({label: result["returncode"] for label, result in checks.items()}) + "\n")
+    if any(result["returncode"] for result in checks.values()):
+        raise RuntimeError("An image verification check failed. See image-checks.json.")

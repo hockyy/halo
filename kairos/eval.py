@@ -24,6 +24,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kairos.prompt import LETTERS, messages, parse_letter, text_prompt  # noqa: E402
 
 
+def inkling_direct_tokenizer(model, revision=None):
+    from transformers import AutoTokenizer  # noqa: PLC0415
+
+    tokenizer = AutoTokenizer.from_pretrained(model, revision=revision)
+    # The release template ignores enable_thinking and add_generation_prompt. A completed text
+    # answer has this exact two-token header, including when reasoning_effort is "none".
+    tokenizer.chat_template = (
+        "{%- set reasoning_effort = 'none' -%}" + tokenizer.get_chat_template()
+        + "{%- if add_generation_prompt -%}<|message_model|><|content_text|>{%- endif -%}"
+    )
+    return tokenizer
+
+
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     if n == 0:
         return 0.0, 0.0
@@ -73,9 +86,7 @@ def main() -> None:
     # Halo trains these composite models on a single text string. Gemma trims each separate content part.
     text_input = text_model or (a.no_sheets and config.model_type in {"gemma4", "mistral3"})
     if a.no_sheets and config.model_type == "inkling2_loop":
-        from kairos.inkling import direct_tokenizer
-
-        proc = tok = direct_tokenizer(a.model)
+        proc = tok = inkling_direct_tokenizer(a.model)
         text_input = True
     elif text_input:
         proc = AutoTokenizer.from_pretrained(a.model)
