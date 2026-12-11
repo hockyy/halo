@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: Qwen/Qwen3-4B-Instruct-2507
 - Category (optimization tracks): not applicable
 - Reference row (optimization tracks): not applicable
-- Best-use tracks: none
+- Best-use tracks: modal, lovable, openrouter
 - Team lead: @hockyy
 - Branch of the public fork that holds the final code: work
 
@@ -29,34 +29,42 @@ Halo itself is unchanged.
 
 ## Result
 
-4-way accuracy on 124 held-out items (32 streams, 12 channels never in training; letters balanced, chance 0.25):
-**0.371 for the base model, 0.403 fine-tuned.** Greedy decoding, at most 8 new tokens, seed 0, 3 repeats with identical
+4-way accuracy on 161 held-out items (46 streams, 18 channels never in training; letters balanced, chance 0.25):
+**0.329 for the base model, 0.404 fine-tuned.** Greedy decoding, at most 8 new tokens, seed 0, 3 repeats with identical
 answers, 1x H200.
 
-- accuracy, 124 eval items: 0.371 → 0.403
-- picked the busiest decoy (lower is better): 0.202 → 0.234
+- accuracy, 161 eval items: 0.329 → 0.404
+- accuracy, the first release's 124 items: 0.347 → 0.411
+- accuracy, 37 items from 14 streams added after training: 0.270 → 0.378
+- picked the busiest decoy (lower is better): 0.186 → 0.224
+- scout, Spearman rho of a stream's 16 moments against chat's laughs (46 streams): 0.196 → 0.245
+- scout, top-3 yield: 0.564 → 0.560
+- general check: GSM8K 0.91 → 0.94, MMLU 0.63 → 0.71, format instructions 0.967 → 0.967
 
 ## How to reproduce
 
 ```bash
-bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0
+bash kairos/run_train.sh                                                               # retrain the adapter
+bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0  # score it
 ```
 
-It needs 1 GPU, was measured on an H200, and takes about 2 minutes. The base model runs with
-`bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507`. To retrain the adapter: `bash kairos/run_train.sh`.
+Both need 1 GPU and were measured on an H200: training takes about 9 minutes, the eval about 2. The base model runs
+with `bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507`.
 
 ## What it builds on
 
-- Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0)
-- CC BY YouTube streams, credited in data/attribution.csv of hocky/kairos-laugh
+- Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0); Qwen3-VL-8B-Instruct (the vision variant's base); Qwen3-VL-4B-Instruct (masks the on-screen chat)
+- CC BY YouTube streams, credited in attribution.csv of hocky/kairos-laugh
+- openai/gsm8k and cais/mmlu (the general check)
 
 ## Limits
 
-- **Small gain:** +3.2 points, within the 95% intervals of a 124-item eval.
+- **Not significant on its own:** +7.5 points, paired test p about 0.1; the 95% intervals of a 161-item eval overlap.
 - **Narrow training data:** 38 streams of 14 channels, so the adapter partly memorizes their moments (training loss
-  near zero).
-- **Mostly English eval.**
+  near zero); 17 more channels of YouTube captions did not help.
+- **Mostly English eval:** 12 of 161 items are Indonesian or Malay.
 - **Labels** are what one stream's audience laughed at.
+- **New items** need the ElevenLabs API (Scribe).
 
 ## Acknowledgment
 

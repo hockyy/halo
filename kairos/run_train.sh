@@ -3,18 +3,28 @@
 # the path the configs read, then runs Halo's SFT (seed 0, in the config).
 #   bash kairos/run_train.sh [OUTPUT_DIR] [EPOCHS]
 # KAIROS_SET picks the recipe:
-#   v1 (default)  Qwen3-4B-Instruct-2507 reads Scribe's transcripts       kairos/configs/sft-qwen3-4b-text-lora.yaml
-#   vl            Qwen3.5-9B sees contact sheets and reads the transcripts kairos/configs/sft-qwen3.5-9b-vl-lora.yaml
-#   text9b        Qwen3.5-9B reads the transcripts only (vl's ablation)    kairos/configs/sft-qwen3.5-9b-text-lora.yaml
-#   v2            Qwen3-4B-Instruct-2507 reads YouTube's captions only     kairos/configs/sft-qwen3-4b-asr-lora.yaml
+#   v1 (default)  Qwen3-4B-Instruct-2507, Scribe's transcripts          kairos/configs/sft-qwen3-4b-text-lora.yaml
+#   vl8           Qwen3-VL-8B-Instruct, contact sheets + transcripts    kairos/configs/sft-qwen3-vl-8b-lora.yaml
+#   vl            Qwen3.5-9B, contact sheets + transcripts (*)          kairos/configs/sft-qwen3.5-9b-vl-lora.yaml
+#   text9b        Qwen3.5-9B, transcripts (*)                           kairos/configs/sft-qwen3.5-9b-text-lora.yaml
+#   v3            Qwen3-4B-Instruct-2507, v3 data (Scribe + captions)   kairos/configs/sft-qwen3-4b-v3-lora.yaml
+#   ministral     Ministral 3 8B, Scribe's transcripts                  kairos/configs/sft-ministral3-8b-text-lora.yaml
+#   gemma         Gemma 4 E4B, Scribe's transcripts                     kairos/configs/sft-gemma4-e4b-text-lora.yaml
+#   v2            Qwen3-4B-Instruct-2507, YouTube's captions only       kairos/configs/sft-qwen3-4b-asr-lora.yaml
+# (*) Qwen3.5's gated-delta-rule backward refuses Hopper under the hopper image's Triton: train these on a B200 with
+#     public.ecr.aws/whitecircle/halo:blackwell-1.3.0.
 set -euo pipefail
 SET="${KAIROS_SET:-v1}"
 case "$SET" in
-  v1)     PART="data/train/*"; CONFIG="kairos/configs/sft-qwen3-4b-text-lora.yaml" ;;
-  vl)     PART="vl/train/*";   CONFIG="kairos/configs/sft-qwen3.5-9b-vl-lora.yaml" ;;
-  text9b) PART="data/train/*"; CONFIG="kairos/configs/sft-qwen3.5-9b-text-lora.yaml" ;;
-  v2)     PART="v2/train/*";   CONFIG="kairos/configs/sft-qwen3-4b-asr-lora.yaml" ;;
-  *) echo "unknown KAIROS_SET=$SET (v1, vl, text9b or v2)" >&2; exit 2 ;;
+  v1)        PART="data/train/*"; CONFIG="kairos/configs/sft-qwen3-4b-text-lora.yaml" ;;
+  vl8)       PART="vl/train/*";   CONFIG="kairos/configs/sft-qwen3-vl-8b-lora.yaml" ;;
+  vl)        PART="vl/train/*";   CONFIG="kairos/configs/sft-qwen3.5-9b-vl-lora.yaml" ;;
+  text9b)    PART="data/train/*"; CONFIG="kairos/configs/sft-qwen3.5-9b-text-lora.yaml" ;;
+  v3)        PART="v3/train/*";   CONFIG="kairos/configs/sft-qwen3-4b-v3-lora.yaml" ;;
+  ministral) PART="data/train/*"; CONFIG="kairos/configs/sft-ministral3-8b-text-lora.yaml" ;;
+  gemma)     PART="data/train/*"; CONFIG="kairos/configs/sft-gemma4-e4b-text-lora.yaml" ;;
+  v2)        PART="v2/train/*";   CONFIG="kairos/configs/sft-qwen3-4b-asr-lora.yaml" ;;
+  *) echo "unknown KAIROS_SET=$SET" >&2; exit 2 ;;
 esac
 OUT="${1:-checkpoints/kairos-$SET-lora}"
 EPOCHS="${2:-}"

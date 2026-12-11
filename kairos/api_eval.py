@@ -59,7 +59,9 @@ def user_content(item: dict, folder: Path, field: str, sheets: bool) -> str | li
 def ask(model: str, content, effort: str | None, max_tokens: int) -> dict:
     body = {"model": model, "messages": [{"role": "user", "content": content}], "temperature": 0,
             "max_tokens": max_tokens, "usage": {"include": True}}
-    if effort:
+    if effort == "off":  # a direct answer, like the small models give
+        body["reasoning"] = {"enabled": False}
+    elif effort:
         body["reasoning"] = {"effort": effort}
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST",
                                  headers={"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json",
@@ -86,7 +88,7 @@ def main() -> None:
     ap.add_argument("--items", required=True)
     ap.add_argument("--field", default="nuance_text")
     ap.add_argument("--sheets", action="store_true")
-    ap.add_argument("--effort", default="low", help="reasoning effort for reasoning models; 'none' to leave it unset")
+    ap.add_argument("--effort", default="low", help="reasoning effort for reasoning models; 'off' to turn reasoning off, 'none' to leave it unset")
     ap.add_argument("--max-tokens", type=int, default=4000)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--limit", type=int, default=0)
