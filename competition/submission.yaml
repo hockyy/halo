@@ -23,7 +23,7 @@ schema: 1
 #   optimization    opt-<model>   make Halo train that model faster or with less memory
 #   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
 # The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
+track: "ft-hf"
 
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
@@ -31,10 +31,10 @@ track: ""
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Kairos: a 4B model picks which moment of a live stream made chat laugh"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "A LoRA on Qwen3-4B-Instruct-2507, trained with Halo SFT, reads four moments of one live stream (ElevenLabs Scribe transcripts with sounds, pauses, speakers and loudness) and picks the one the stream's chat laughed at hardest. kairos/ builds the data from CC BY YouTube streams: chat replays give exact labels (laugh messages, 6 s lag, winner at least 2x every decoy), decoys are the same stream's other busy chat moments, every candidate has the same shape, and train and eval are split by channel. Halo itself is unchanged: kairos/ adds the data pipeline, the recipe and the eval."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0"       # ONE command that reproduces your result
+  config: "kairos/configs/sft-qwen3-4b-text-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  minutes: 2     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,18 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "4-way accuracy: the moment the stream's chat laughed at most (chance 0.25)"        # what you measured, for example "tokens per second per GPU" or "task success"
+  unit: "accuracy"
+  baseline: 0.371    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.403       # the same WITH it
+  repeats: 3     # how many times you measured each side. At least 3.
+  seed: 0
+  conditions: "124 held-out items (32 streams, 12 channels never in training), answer letters balanced; greedy decoding, at most 8 new tokens, batch 8; seeds 0, 1 and 2 give identical answers; transformers + peft on the Halo 1.3.0 image, 1x H200"    # anything else that fixes the measurement: batch size, context length, sampling settings
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points: [{label: "accuracy, 124 eval items", baseline: 0.371, value: 0.403}, {label: "picked the busiest decoy (lower is better)", baseline: 0.202, value: 0.234}]        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,15 +102,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "hocky/kairos-qwen3-4b-text-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  recipe: "kairos/configs/sft-qwen3-4b-text-lora.yaml"            # path of the Halo config you trained with
+  command: "halo launch sft kairos/configs/sft-qwen3-4b-text-lora.yaml -- --output_dir=/tmp/out/kairos-lora --push_to_hub=true --hub_model_id=hocky/kairos-qwen3-4b-text-lora --report_to=none (HF Jobs, 1x H200, hf://datasets/hocky/kairos-laugh mounted at /data/kairos; or: bash kairos/run_train.sh)"           # the training command you ran. Its seed goes in result.seed.
+  dataset: "https://huggingface.co/datasets/hocky/kairos-laugh"           # where your FULL training dataset is, on HuggingFace
+  dataset_code: "kairos/"      # path of the code that generated it
+  generated_with: ["ElevenLabs: scribe_v3 (transcripts with audio events)", "YouTube: automatic speech recognition (asr_text field, not used in training)"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "bash kairos/run_eval.sh MODEL [ADAPTER] [SEED] (base: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507; ours: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora)"      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  eval_data: "https://huggingface.co/datasets/hocky/kairos-laugh (data/eval/items.jsonl)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -138,7 +138,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
@@ -149,17 +149,17 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+builds_on: ["Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0)", "CC BY YouTube streams, credited in data/attribution.csv of hocky/kairos-laugh"]       # anyone else's published work you reused. You only get credit for what you add on top.
+writeup: "https://huggingface.co/spaces/hocky/kairos-laugh-writeup"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts: ["https://huggingface.co/hocky/kairos-qwen3-4b-text-lora/blob/main/log/run.log", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/results"]       # paths with logs, traces or profiles
+agents: [{name: "Claude Code", model: "claude-opus-5-5"}]          # coding agents used: - {name: "Claude Code", model: "..."}
+notes: "Text-only variant: the pipeline also builds contact sheets with on-screen chat masked per frame (kairos/masks.py) for a vision model, unused here. Only chat counts are published, never chat text or usernames."           # free form: anything else the judges should know
+limitations: "The gain (+3.2 points) is within the 95% intervals of a 124-item eval. Training data covers 38 streams of 14 channels, so the adapter partly memorizes their moments (training loss near zero). The eval is almost all English. Labels are what one stream's audience laughed at."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "Qwen/Qwen3-4B-Instruct-2507"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
