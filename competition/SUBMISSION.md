@@ -50,7 +50,8 @@ bash kairos/run_rank_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-t
 ```
 
 All need 1 GPU and were measured on an H200; training takes about 9 minutes. The base model runs without the adapter
-argument. `bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 <output folder> 0` scores a retrained adapter.
+argument. The retrained adapter is written to `checkpoints/kairos-v1-lora`;
+`bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 checkpoints/kairos-v1-lora 0` scores it.
 
 ## What it builds on
 
