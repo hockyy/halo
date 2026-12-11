@@ -1,0 +1,67 @@
+# Kairos (vision): which of four moments of a live stream made chat laugh the most, read from each moment's contact
+# sheet (six frames, the on-screen chat masked out) and Scribe's transcript with nuance (sounds, pauses, speakers,
+# loudness). Qwen3.5-9B (natively multimodal) LoRA SFT through Halo's VLM path; the answer is one letter.
+# The data (kairos/export.py --image-root /data/kairos/vl/train) sits at /data/kairos/vl, the HF dataset repo
+# hocky/kairos-laugh downloaded or mounted there (bash kairos/run_train.sh does it).
+# Launch: halo launch sft kairos/configs/sft-qwen3.5-9b-vl-lora.yaml -- --output_dir=... --report_to=none
+
+# --- Model ---
+model_name_or_path: Qwen/Qwen3.5-9B
+attn_implementation: flash_attention_2
+
+# --- Dataset: {"prompt": [user turn with text and image parts, {"role": "assistant", "content": letter}]} ---
+dataset:
+- /data/kairos/vl/train/sft.jsonl
+conversation_field: prompt
+test_size: 0.05
+seed: 0
+
+# --- Sequence budget: four 1152x432 sheets plus four ~60 s transcripts run 3.5k to 6k tokens; the VLM collator
+# raises on an over-length row (image tokens cannot be truncated) ---
+max_length: 8192
+
+# --- LoRA ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+- gate_proj
+- up_proj
+- down_proj
+
+# --- Training ---
+assistant_message_template: "<|im_start|>assistant\n"
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2.0
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Output ---
+output_dir: checkpoints/kairos-qwen3.5-9b-vl-lora
+save_steps: 100
+eval_strategy: steps
+eval_steps: 50
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+
+# --- Data ---
+dataloader_num_workers: 2
+remove_unused_columns: false
+
+# --- Tokens ---
+pad_token: <|endoftext|>
+eos_token: <|im_end|>

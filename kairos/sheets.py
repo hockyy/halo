@@ -25,14 +25,16 @@ def main() -> None:
     data = Path(a.data)
     files = sorted((data / "moments").glob("*.jsonl")) + sorted((data / "items").glob("*.jsonl"))
     stems = set()
+    def video_of(f: Path, row: dict) -> str:
+        return row.get("video") or f.stem  # a moments file is named after its video
+
     for f in files:
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             row = json.loads(line)
             for c in row.get("candidates", [row]):
-                stems.add(f"{row['video']}-{int(c['start'])}" if "video" in row else None)
-    stems.discard(None)
+                stems.add(f"{video_of(f, row)}-{int(c['start'])}")
 
     def make(stem: str) -> str | None:
         sheet = data / "sheets" / f"{stem}.jpg"
@@ -57,7 +59,7 @@ def main() -> None:
         rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
         for row in rows:
             for c in row.get("candidates", [row]):
-                stem = f"{row['video']}-{int(c['start'])}"
+                stem = f"{video_of(f, row)}-{int(c['start'])}"
                 c["sheet"] = f"sheets/{stem}.jpg" if stem in made else None
         f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
 

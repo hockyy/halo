@@ -54,11 +54,11 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0"       # ONE command that reproduces your result
+  command: "bash kairos/run_train.sh"       # ONE command that reproduces your result
   config: "kairos/configs/sft-qwen3-4b-text-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 2     # how long the command takes on that hardware
+  minutes: 9     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -105,7 +105,7 @@ finetune:
   checkpoint: "hocky/kairos-qwen3-4b-text-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
   recipe: "kairos/configs/sft-qwen3-4b-text-lora.yaml"            # path of the Halo config you trained with
-  command: "halo launch sft kairos/configs/sft-qwen3-4b-text-lora.yaml -- --output_dir=/tmp/out/kairos-lora --push_to_hub=true --hub_model_id=hocky/kairos-qwen3-4b-text-lora --report_to=none (HF Jobs, 1x H200, hf://datasets/hocky/kairos-laugh mounted at /data/kairos; or: bash kairos/run_train.sh)"           # the training command you ran. Its seed goes in result.seed.
+  command: "bash kairos/run_train.sh (it runs: halo launch sft kairos/configs/sft-qwen3-4b-text-lora.yaml -- --output_dir=... --report_to=none; we ran that with --push_to_hub=true --hub_model_id=hocky/kairos-qwen3-4b-text-lora on HF Jobs, 1x H200, the dataset mounted at /data/kairos)"           # the training command you ran. Its seed goes in result.seed.
   dataset: "https://huggingface.co/datasets/hocky/kairos-laugh"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "kairos/"      # path of the code that generated it
   generated_with: ["ElevenLabs: scribe_v3 (transcripts with audio events)", "YouTube: automatic speech recognition (asr_text field, not used in training)"]    # models that generated the data, each as "<service>: <model>"

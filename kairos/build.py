@@ -61,7 +61,7 @@ def fetch_chat(data: Path, video: str) -> tuple[Path | None, Path | None, dict]:
     return (chat if chat.exists() else None), asr, meta
 
 
-def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = False) -> dict:
+def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = False, no_media: bool = False) -> dict:
     chat, asr, meta = fetch_chat(data, video)
     row = {"video": video, "channel": meta.get("channel"), "channel_id": meta.get("channel_id"),
            "language": meta.get("language"), "hours": round((meta.get("duration") or 0) / 3600, 2),
@@ -76,6 +76,8 @@ def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = F
     if not made:
         return row | {"status": "no item (chat too quiet)"}
     lines = read_json3(asr) if asr else []
+    if no_media and not lines:
+        return row | {"status": "no captions"}
 
     def mask_of(stem: str) -> list | None:
         """A section's sheet waits for its frames' masks (kairos/masks.py finds the on-screen chat in each)."""
@@ -117,6 +119,8 @@ def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = F
 
     def prepare(c: dict) -> dict:
         stem = f"{video}-{int(c['start'])}"
+        if no_media:  # YouTube's captions only: nothing downloaded but the chat and the captions
+            return {"sheet": None, "asr_text": stretch_text(lines, c["start"], c["end"])}
         mp4 = data / "media" / f"{stem}.mp4"
         if not media.section_ok(mp4, c["end"] - c["start"]):
             # missing, or cut short by a killed run: it is cut again, and whatever was made from it goes too
@@ -156,7 +160,7 @@ def build_stream(data: Path, video: str, use_scribe: bool, all_moments: bool = F
     out = data / "items" / f"{video}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in made), encoding="utf-8")
-    waiting = sum(1 for t in texts.values() if t["sheet"] is None)
+    waiting = 0 if no_media else sum(1 for t in texts.values() if t["sheet"] is None)
     return row | {"status": "ok" if not waiting else f"ok, {waiting} sheets wait for a mask"}
 
 
@@ -167,6 +171,8 @@ def main() -> None:
     ap.add_argument("--pool")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--scribe", action="store_true")
+    ap.add_argument("--no-media", action="store_true",
+                    help="YouTube's captions only: no sections, sheets or Scribe (free, and fast)")
     ap.add_argument("--all-moments", action="store_true",
                     help="prepare every candidate moment (and write DIR/moments/), not only those in the items")
     ap.add_argument("--workers", type=int, default=4)
@@ -183,7 +189,7 @@ def main() -> None:
 
     def run(video: str) -> dict:
         try:
-            return build_stream(data, video, a.scribe, a.all_moments)
+            return build_stream(data, video, a.scribe, a.all_moments, a.no_media)
         except Exception as e:  # one stream's failure is reported, the rest go on
             traceback.print_exc()
             return {"video": video, "status": f"error: {type(e).__name__}"}

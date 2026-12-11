@@ -27,11 +27,12 @@ from kairos.prompt import messages, text_prompt  # noqa: E402
 KEEP = ("id", "video", "channel", "channel_id", "language", "license", "title", "answer")
 
 
-def complete(item: dict, text_only: bool = False) -> bool:
-    return all((text_only or c.get("sheet")) and "nuance_text" in c for c in item["candidates"])
+def complete(item: dict, text_only: bool = False, field: str = "nuance_text") -> bool:
+    return all((text_only or c.get("sheet")) and (c.get(field) or "").strip() for c in item["candidates"])
 
 
-def augment(data: Path, train: list[dict], combos: int, seed: int, text_only: bool = False) -> list[dict]:
+def augment(data: Path, train: list[dict], combos: int, seed: int, text_only: bool = False,
+            field: str = "nuance_text") -> list[dict]:
     """Training sets drawn from each training stream's prepared moments (``DIR/moments/{video}.jsonl``): every moment
     that laughed at least MIN_LAUGHS times wins up to ``combos`` sets, each with three different decoys it out-laughed
     RATIO times, at a random letter. Streams without a moments file keep their seeded items."""
@@ -50,7 +51,7 @@ def augment(data: Path, train: list[dict], combos: int, seed: int, text_only: bo
             continue
         rng = random.Random(f"{seed}:{video}:train")
         moments = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-        moments = [m for m in moments if (text_only or m.get("sheet")) and "nuance_text" in m]
+        moments = [m for m in moments if (text_only or m.get("sheet")) and (m.get(field) or "").strip()]
         head = {k: seeded[0].get(k) for k in ("video", "channel", "channel_id", "language", "license", "title")}
         n = 0
         for w in moments:
@@ -93,9 +94,10 @@ def balance(items: list[dict], seed: int) -> None:
         it["candidates"], it["answer"] = rest, LETTERS[slot]
 
 
-def side(channel_id: str, seed: int, eval_frac: float) -> str:
+def side(channel_id: str, seed: int, eval_frac: float, val_frac: float = 0.0) -> str:
+    """A channel's split, from a hash of its id: eval, then validation (for choosing a recipe), then train."""
     h = int(hashlib.sha256(f"{seed}:{channel_id}".encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
-    return "eval" if h < eval_frac else "train"
+    return "eval" if h < eval_frac else "val" if h < eval_frac + val_frac else "train"
 
 
 def main() -> None:
@@ -103,25 +105,28 @@ def main() -> None:
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--eval-frac", type=float, default=0.4)
+    ap.add_argument("--val-frac", type=float, default=0.0, help="channels held out to choose a recipe on, not the eval")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--image-root", default="data/kairos/train",
                     help="where the training run finds the train split, relative to the directory it starts in")
     ap.add_argument("--text-only", action="store_true", help="no contact sheets: the prompt is text only")
+    ap.add_argument("--field", default="nuance_text", help="the text the model reads: nuance_text (Scribe) or asr_text")
     ap.add_argument("--combos", type=int, default=8,
                     help="training sets drawn per winning moment from a stream's moments (0: the seeded items only)")
     a = ap.parse_args()
     data, out = Path(a.data), Path(a.out)
     items = [json.loads(line) for f in sorted((data / "items").glob("*.jsonl"))
              for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
-    ready = [it for it in items if complete(it, a.text_only)]
+    ready = [it for it in items if complete(it, a.text_only, a.field)]
     print(f"{len(ready)}/{len(items)} items have every sheet and Scribe text", file=sys.stderr)
 
-    splits: dict[str, list[dict]] = {"train": [], "eval": []}
+    splits: dict[str, list[dict]] = {"train": [], "eval": [], "val": []}
     for it in ready:
-        splits[side(it.get("channel_id") or it["video"], a.seed, a.eval_frac)].append(it)
+        splits[side(it.get("channel_id") or it["video"], a.seed, a.eval_frac, a.val_frac)].append(it)
     if a.combos:  # more training sets from each training stream's own moments (the eval keeps its seeded items)
-        splits["train"] = augment(data, splits["train"], a.combos, a.seed, a.text_only)
+        splits["train"] = augment(data, splits["train"], a.combos, a.seed, a.text_only, a.field)
     balance(splits["eval"], a.seed)  # every letter the answer to exactly a quarter of the eval (±1)
+    balance(splits["val"], a.seed + 1)
     videos = {}
     for name, rows in splits.items():
         folder = out / name
@@ -144,7 +149,7 @@ def main() -> None:
     with open(out / "train" / "sft.jsonl", "w", encoding="utf-8") as f:
         for it in splits["train"]:
             if a.text_only:
-                f.write(json.dumps({"prompt": [{"role": "user", "content": text_prompt(it)},
+                f.write(json.dumps({"prompt": [{"role": "user", "content": text_prompt(it, a.field)},
                                                {"role": "assistant", "content": it["answer"]}]}, ensure_ascii=False) + "\n")
                 continue
             turn = messages(it, None, "nuance_text", sheets=False)  # text parts first, images put back in below
