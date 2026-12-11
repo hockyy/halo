@@ -24,7 +24,8 @@ builds the data from CC BY YouTube streams:
 
 The model is Qwen3-4B-Instruct-2507 with a LoRA trained by Halo's SFT on four-way choices
 (`kairos/configs/sft-qwen3-4b-text-lora.yaml`; 38 streams of 14 channels). Halo itself is unchanged. Our other
-entries are Ministral 3 8B (branch ft-mistral) and Gemma 4 E4B (branch ft-gemma).
+entries are Ministral 3 8B (branch ft-mistral), Gemma 4 E4B (branch ft-gemma)
+and Inkling 2 Mini (branch ft-inkling).
 
 ## Result
 
