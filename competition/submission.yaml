@@ -23,18 +23,18 @@ schema: 1
 #   optimization    opt-<model>   make Halo train that model faster or with less memory
 #   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
 # The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: "ft-hf"
+track: "ft-inkling"
 
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "lovable", "openrouter"]
+partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Kairos: which moment of a live stream made chat laugh hardest (Qwen3-4B + Halo LoRA)"
+title: "Kairos: which moment of a live stream made chat laugh hardest (Inkling 2 Mini + Halo LoRA)"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Kairos finds the moment of a long live stream that made its chat laugh hardest, for the Poiesis clip scout. A LoRA on Qwen3-4B-Instruct-2507, trained with Halo SFT, reads four moments of one stream (ElevenLabs Scribe transcripts with sounds, pauses, speakers and loudness) and names the one chat laughed at hardest: 0.329 -> 0.404 on 161 items from 18 channels it never saw (chance 0.25), with no drop on GSM8K, MMLU or format instructions. The gain comes mostly from removing the base model's letter bias (it never answers A), and the recipe is unstable over retrains. On the second benchmark, ranking all 16 busy moments of 46 held-out streams, it does not beat its base. The writeup reports both, with frontier and open models. kairos/ builds the data from CC BY YouTube streams with exact chat labels; Halo itself is unchanged."
+description: "Kairos finds the moment of a long live stream that made its chat laugh hardest, for the Poiesis clip scout. A LoRA on Thinking Machines' Inkling 2 Mini (a 26B mixture-of-experts model), trained with Halo SFT on four-way choices from 27 channels, reads four moments of one stream (ElevenLabs Scribe transcripts with sounds, pauses, speakers and loudness) and names the one chat laughed at hardest: 0.447 -> 0.497 on 161 items from 18 channels it never saw (chance 0.25), the same in three identical retrains. As with our other entries, the gain matches removing the base model's letter habit: the base's letter-balanced pick also gets 80 of 161. On the second benchmark, ranking all 16 busy moments of 46 held-out streams, every measure favors the adapter (clear pairs 0.696 -> 0.712), but no difference is significant. The writeup reports both benchmarks, with frontier and open models. kairos/ builds the data from CC BY YouTube streams with exact chat labels; Halo itself is unchanged."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: "bash kairos/run_train.sh"       # ONE command that reproduces your result
-  config: "kairos/configs/sft-qwen3-4b-text-lora.yaml"        # path of the configuration it uses, if any
+  command: "bash kairos/run_train_inkling.sh"       # ONE command that reproduces your result
+  config: "kairos/configs/sft-inkling2-mini-v4-lora.yaml"        # path of the configuration it uses, if any
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H200"      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: 9     # how long the command takes on that hardware
+  minutes: 66     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -70,8 +70,8 @@ run:
 result:
   metric: "4-way accuracy: the moment the stream's chat laughed at most (chance 0.25)"        # what you measured, for example "tokens per second per GPU" or "task success"
   unit: "accuracy"
-  baseline: 0.329    # headline number WITHOUT your change (base commit, or the base model)
-  value: 0.404       # the same WITH it
+  baseline: 0.447    # headline number WITHOUT your change (base commit, or the base model)
+  value: 0.497       # the same WITH it
   repeats: 3     # how many times you measured each side. At least 3.
   seed: 0
   conditions: "161 held-out items (46 streams, 18 channels never in training; v3/eval/items.jsonl), answer letters balanced; greedy decoding, at most 8 new tokens, batch 8, text prompt (--no-sheets); seeds 0, 1 and 2 give identical answers; transformers + peft on the Halo 1.3.0 image, 1x H200"    # anything else that fixes the measurement: batch size, context length, sampling settings
@@ -79,7 +79,7 @@ result:
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: [{label: "4-way accuracy, 161 eval items", baseline: 0.329, value: 0.404}, {label: "4-way accuracy, 37 items from 14 streams added after training", baseline: 0.270, value: 0.378}, {label: "4-way, picked the busiest decoy (lower is better)", baseline: 0.186, value: 0.224}, {label: "4-way accuracy, mean of six identical retrains of the recipe", baseline: 0.329, value: 0.340}, {label: "ranking 46 held-out streams: clear-pair accuracy, stream mean", baseline: 0.653, value: 0.651}, {label: "ranking: clear-pair accuracy, channel-macro (18 channels)", baseline: 0.702, value: 0.680}, {label: "ranking: top-3 quality, NDCG@3", baseline: 0.535, value: 0.492}, {label: "ranking: the 4-way winner ranked first among its four, 161 items", baseline: 0.410, value: 0.435}, {label: "GSM8K, 100 problems", baseline: 0.91, value: 0.94}, {label: "MMLU, 100 questions", baseline: 0.63, value: 0.71}, {label: "format instructions, 30 prompts", baseline: 0.967, value: 0.967}]        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points: [{label: "4-way accuracy, 161 eval items", baseline: 0.447, value: 0.497}, {label: "4-way accuracy, mean of three identical retrains (byte-identical adapters)", baseline: 0.447, value: 0.497}, {label: "4-way, base letter-balanced pick (read from the ranking scout, every letter position used equally) against adapter direct answer", baseline: 0.497, value: 0.497}, {label: "4-way, picked the busiest decoy (lower is better)", baseline: 0.124, value: 0.205}, {label: "ranking 46 held-out streams: clear-pair accuracy, stream mean", baseline: 0.696, value: 0.712}, {label: "ranking: clear-pair accuracy, channel-macro (18 channels)", baseline: 0.702, value: 0.721}, {label: "ranking: top-3 quality, NDCG@3", baseline: 0.580, value: 0.603}, {label: "GSM8K, 100 problems", baseline: 0.95, value: 0.95}, {label: "MMLU, 100 questions", baseline: 0.80, value: 0.82}, {label: "format instructions, 30 prompts", baseline: 0.900, value: 0.900}]        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,14 +102,14 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "hocky/kairos-qwen3-4b-text-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "hocky/kairos-inkling2-mini-v4-lora"        # HuggingFace repo with your checkpoint or adapter. Private while you work;
                         # make it public for your final submission.
-  recipe: "kairos/configs/sft-qwen3-4b-text-lora.yaml"            # path of the Halo config you trained with
-  command: "bash kairos/run_train.sh (it runs: halo launch sft kairos/configs/sft-qwen3-4b-text-lora.yaml -- --output_dir=... --report_to=none; we ran that with --push_to_hub=true --hub_model_id=hocky/kairos-qwen3-4b-text-lora on HF Jobs, 1x H200, the dataset mounted at /data/kairos)"           # the training command you ran. Its seed goes in result.seed.
+  recipe: "kairos/configs/sft-inkling2-mini-v4-lora.yaml"            # path of the Halo config you trained with
+  command: "bash kairos/run_train_inkling.sh (it runs: python kairos/inkling.py v4, which downloads the pinned training set with a hash check and adds Inkling's reasoning-effort field, then halo launch sft kairos/configs/sft-inkling2-mini-v4-lora.yaml -- --output_dir=... --report_to=none; we ran it on Hugging Face Jobs, 1x H200, the Halo hopper-1.3.0 image, the dataset downloaded to /data/kairos)"           # the training command you ran. Its seed goes in result.seed.
   dataset: "https://huggingface.co/datasets/hocky/kairos-laugh"           # where your FULL training dataset is, on HuggingFace
   dataset_code: "kairos/"      # path of the code that generated it
-  generated_with: ["ElevenLabs: scribe_v3 (transcripts with audio events, the text every model reads)", "Qwen: Qwen3-VL-4B-Instruct (finds the on-screen chat box to mask in each frame of the contact sheets; the vision variant only)", "Qwen: Qwen3-VL-8B-Instruct (a second masking pass on the finished contact sheets: alerts, highlighted messages, tickers; the vision variant only)", "YouTube: automatic speech recognition (asr_text field; trains only the v3 ablation)"]    # models that generated the data, each as "<service>: <model>"
-  eval_command: "bash kairos/run_eval.sh MODEL [ADAPTER] [SEED] (base: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507; ours: bash kairos/run_eval.sh Qwen/Qwen3-4B-Instruct-2507 hocky/kairos-qwen3-4b-text-lora 0). The second benchmark, ranking: bash kairos/run_rank_eval.sh with the same arguments."      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
+  generated_with: ["ElevenLabs: scribe_v3 (transcripts with audio events, the text every model reads)"]    # models that generated the data, each as "<service>: <model>"
+  eval_command: "bash kairos/run_eval.sh MODEL [ADAPTER] [SEED] (base: bash kairos/run_eval.sh thinkingmachines/Inkling-2-Mini; ours: bash kairos/run_eval.sh thinkingmachines/Inkling-2-Mini hocky/kairos-inkling2-mini-v4-lora 0). The second benchmark, ranking: bash kairos/run_rank_eval.sh with the same arguments."      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
   eval_data: "https://huggingface.co/datasets/hocky/kairos-laugh (v3/eval/items.jsonl: the 161 four-way items; rank/eval: the 46 held-out streams, 736 moments, for the ranking benchmark; the generator is kairos/build.py and kairos/export.py)"         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
   post: ""              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
@@ -120,8 +120,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal: Halo training on B200s for Qwen3.5-9B (its gated-delta-rule backward refuses Hopper in the hopper image) and on H100s for the v4 sweep of four models, the Ministral 3 8B and Gemma 4 E4B entries and their retrains (kairos/modal_app.py, kairos/modal_v4.py). Lovable: the public 'find the laugh' app (play the held-out items against the models; a results view with both benchmarks), built and published by a coding agent through the lovagentic CLI. OpenRouter: five hosted open models as references on both benchmarks (kairos/api_eval.py, kairos/api_rank.py). Details, run counts and costs: the writeup's Platforms used section."          # which partner platforms you used, and for what
-  url: "https://kairos-laugh-lab.lovable.app/"           # where to look at what you built, for example a demo
+  used: ""          # which partner platforms you used, and for what
+  url: ""           # where to look at what you built, for example a demo
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -149,17 +149,17 @@ final_review: true
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: ["https://huggingface.co/datasets/hocky/kairos-trajectories"]
-builds_on: ["Qwen/Qwen3-4B-Instruct-2507 (base model, Apache-2.0)", "Qwen/Qwen3-VL-8B-Instruct (the vision variant's base, Apache-2.0)", "Qwen/Qwen3-VL-4B-Instruct (masks the on-screen chat in the contact sheets)", "CC BY YouTube streams, credited in attribution.csv of hocky/kairos-laugh", "openai/gsm8k and cais/mmlu (the general check)"]       # anyone else's published work you reused. You only get credit for what you add on top.
+builds_on: ["thinkingmachines/Inkling-2-Mini (base model, Apache-2.0)", "CC BY YouTube streams, credited in attribution.csv of hocky/kairos-laugh", "openai/gsm8k and cais/mmlu (the general check)"]       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: "https://huggingface.co/spaces/hocky/kairos-laugh-writeup"         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: ["https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/repro", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/rank/results", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/rank/references", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/v3/results", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/v4/results", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/general/results", "https://huggingface.co/datasets/hocky/kairos-laugh/blob/main/demo/results.json", "https://huggingface.co/hocky/kairos-qwen3-4b-text-lora/blob/main/log/run.log"]       # paths with logs, traces or profiles
+artifacts: ["https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/v4/results", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/rank/results", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/rank/references", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/decisions", "https://huggingface.co/datasets/hocky/kairos-laugh/tree/main/repro", "https://huggingface.co/datasets/hocky/kairos-laugh/blob/main/demo/results.json", "https://huggingface.co/hocky/kairos-inkling2-mini-v4-lora"]       # paths with logs, traces or profiles
 agents: [{name: "Claude Code", model: "claude-opus-5-5"}, {name: "Codex (delegated by Claude Code through T3 Code)", model: "gpt-6.2-astra"}, {name: "Antigravity (delegated by Claude Code through T3 Code)", model: "gemini-4-neon"}, {name: "Claude Agent (delegated by Claude Code through T3 Code; reference answers)", model: "claude-fable-5-2"}]          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Two benchmarks on 18 channels never in training: the 4-way pick (official) and ranking all 16 busy moments of a stream. Our four entries: this one; Ministral 3 8B in ft-mistral (0.410 -> 0.478, stable over three retrains); Gemma 4 E4B in ft-gemma (0.453 -> 0.429, a negative result); Inkling 2 Mini in ft-inkling (0.447 -> 0.497, identical over three retrains). Post hoc, we found the 4-way gains are mostly a fixed position habit: untrained models pick partly by where a moment sits (untrained Qwen keeps the same answer across all four orders of the moments on only 2 of 161 items; trained, on 75), and asking them in all four orders and averaging matches training for Ministral and beats it for Gemma. On ranking clear pairs only Inkling's adapter scores above its base, and not significantly; frontier agents stay well ahead on both benchmarks (4-way: GPT-6.2 Astra 0.646, Claude Fable 5.2 and Gemini 4 Neon 0.596; ranking: Astra at max 0.789). Two Halo-trained rankers, a Bradley-Terry reward model designed by a council of two frontier agents and pairwise SFT, failed gates registered before validation. Decisions made after seeing results, stated in the writeup: the registered rule would have submitted Qwen3.5-9B v4 (+1 item); the team lead chose the best result we could show and entered every track we can; and the official benchmark was set to ranking, then switched back to the 4-way pick. Only chat counts are published, never chat text or usernames. Reproduced: the official eval command, rerun from a clean checkout of this branch on Hugging Face Jobs (H200) with seeds 0, 1 and 2, gave the same answers and the same accuracy for base and adapter (repro/ in hocky/kairos-laugh)."           # free form: anything else the judges should know
-limitations: "The gain (+7.5 points) is not significant on its own (paired test, p about 0.1), it is mostly letter-bias removal, and the recipe is unstable: six identical retrains scored 0.211-0.429 (mean 0.340, base 0.329). On ranking the adapter does not beat its base (0.653 -> 0.651). Training data: 38 streams of 14 channels. The eval is mostly English (12 of 161 items Indonesian or Malay). Labels are what one stream's audience laughed at. New items need ElevenLabs Scribe."     # free form: where it does not help, what it costs, what you did not test
+notes: "Two benchmarks on 18 channels never in training: the 4-way pick (official) and ranking all 16 busy moments of a stream. Our four entries: Qwen3-4B in ft-hf (0.329 -> 0.404, unstable over retrains), Ministral 3 8B in ft-mistral (0.410 -> 0.478, stable over three retrains), Gemma 4 E4B in ft-gemma (0.453 -> 0.429, a negative result) and Inkling 2 Mini in ft-inkling (0.447 -> 0.497, identical over three retrains). Post hoc, we found the 4-way gains are mostly a fixed position habit: untrained models pick partly by where a moment sits, and asking them in all four orders and averaging matches training for Ministral and beats it for Gemma. On ranking clear pairs only Inkling's adapter scores above its base, and not significantly; frontier agents stay well ahead on both benchmarks (4-way: GPT-6.2 Astra 0.646; ranking: Astra at max 0.789). Two Halo-trained rankers (a Bradley-Terry reward model and pairwise SFT) failed gates registered before validation. Decisions made after seeing results, stated in the writeup: the team lead chose the best result we could show for each track and entered every track we can; the official benchmark was set to ranking, then switched back to the 4-way pick. Only chat counts are published, never chat text or usernames. Reproduced: the official eval command, rerun from a clean checkout of this code on Modal with seeds 0, 1 and 2, gave the same answers and the same accuracy for base and adapter (repro/ in hocky/kairos-laugh)."           # free form: anything else the judges should know
+limitations: "The 4-way gain (+5.0 points) is not significant (paired 95% interval -3.1 to +13.0) and matches letter-habit removal: the base's letter-balanced pick also gets 80 of 161. The adapter picks the busiest decoy more often (20 -> 33 of 161). On validation all three trained recipes scored below the base (53, 48 and 44 against 60 of 128); the registered rule took the best of them, R1, before the test. The ranking gains are not significant. The eval is mostly English (12 of 161 items Indonesian or Malay). Labels are what one stream's audience laughed at. New items need ElevenLabs Scribe."     # free form: where it does not help, what it costs, what you did not test
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {model: "Qwen/Qwen3-4B-Instruct-2507"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "thinkingmachines/Inkling-2-Mini"}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
